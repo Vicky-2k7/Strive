@@ -113,3 +113,7 @@ These scripts require Bun on `PATH`, or a valid `FREEBUFF_BUN` executable path.
 - Exercise demonstrations: 149 of 149 exercises covered by 72 motion patterns, 44 per-exercise motion overrides and the runtime rig. Validated by `npm run validate` (motion keys, angles, phase timing). Floor contact and hand heights checked numerically in a second pass; no key below floor. Cable fly variations now use two stacks, two pulleys and two connected cables at the correct pulley height; frames were reviewed. Still not expert-reviewed.
 - Reviewed exercise GLB clips: 0 of 149 male and 0 of 149 female assets are present. The manifest still lists them as missing; the procedural rig does not mark them present.
 - The exercise verification matrix includes one row per exercise. A present asset does not count as manually or professionally verified.
+
+## Hosted deployment
+
+The public site at https://strive-q281ak.freebuff.site is built from `dist-deploy`, a copy of the production build in which the two 39 MB desktop muscle GLBs are replaced by the 4.8 MB mobile-resolution muscle GLBs. Cloudflare Workers static assets limit each file to 25 MiB. The local build keeps the full-resolution files. If a full-resolution muscle file fails to load in `AnatomyViewer`, the viewer now loads the mobile-resolution muscle file instead.

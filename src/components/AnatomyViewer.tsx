@@ -175,7 +175,8 @@ export default function AnatomyViewer({
     const asset = ANATOMY_MODEL_ASSETS[gender];
     const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
     const useMobileAssets = !(window.matchMedia('(min-width: 900px)').matches && deviceMemory >= 4);
-    const reference = useMobileAssets ? REFERENCE_ANATOMY_ASSETS[gender].mobile : REFERENCE_ANATOMY_ASSETS[gender].desktop;
+    const mobileReference = REFERENCE_ANATOMY_ASSETS[gender].mobile;
+    const reference = useMobileAssets ? mobileReference : REFERENCE_ANATOMY_ASSETS[gender].desktop;
     let cancelled = false;
     let active: Runtime | null = null;
     setReady(false);
@@ -195,9 +196,12 @@ export default function AnatomyViewer({
       let skeletonGltf: Awaited<ReturnType<typeof loader.loadAsync>> | null = null;
       let softGltf: Awaited<ReturnType<typeof loader.loadAsync>> | null = null;
       try {
+        // If the wide-screen full-resolution muscle file is unavailable (for example on a host with a file-size limit),
+        // fall back to the mobile-resolution muscle file instead of failing the whole anatomy view.
+        const loadMuscles = () => loader.loadAsync(reference.muscles).catch(() => loader.loadAsync(mobileReference.muscles));
         [baseGltf, musclesGltf, skeletonGltf] = await Promise.all([
           loader.loadAsync(asset.path),
-          loader.loadAsync(reference.muscles),
+          loadMuscles(),
           loader.loadAsync(reference.skeleton),
         ]);
       } catch {

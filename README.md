@@ -52,10 +52,18 @@ npm run assets:manifest
 1. **Exercise motion quality.** Every exercise uses a procedural rig on the CC BY-SA reference study models. Joint angles are authored STRIVE estimates with eased transitions and four phase captions (the requested 10-step educational sequence is not built). The rig has 17 bones and forward kinematics only: no inverse kinematics, joint limits, scapula or clavicle bones, forearm twist, patella tracking or contact constraints. Muscle "contraction" is a bulge and glow of the working meshes, not fibre-level deformation. Equipment is generic (a machine is a weight stack plus seat, not its real frame) and has no collision detection. Five of the 149 exercises have a literature check; the rest use the written catalogue text only (see `docs/exercise-research.md` and `docs/exercise-registry.md`). No qualified anatomy, biomechanics or exercise-technique review has been done. Do not describe the animation as medical-grade, expert-validated or motion-captured.
 2. **Reviewed animation assets.** All 149 current exercises are covered by the 72 motion patterns and the procedural rig. The 298 per-exercise GLB slots (149 male, 149 female) remain missing; they were intended for separately reviewed skinned clips. Paid animation sets (Eklirik, Muscle & Motion, MoveKit, SOMAVIQ) were not purchased or bundled, and ManyHand and MoveAnatomy offer no downloadable assets.
 3. **Catalogue and limitations.** 149 of the planned 271 exercises exist in this workspace; the historical 271 list is not present. There are no treadmill, cycling, warm-up, cooldown or stretching exercises in the catalogue. Correct-versus-incorrect technique demonstrations (no incorrect technique is shown), timed breathing, tendons/ligaments, joint and muscle selection in the exercise viewer, deep-anatomy and joint-motion modes, and exercise-specific machines are not built. Several variations share one motion pattern (for example incline, decline and flat press). The female model uses the same motion data with its own skeleton anchors; it was not screenshot-reviewed for every exercise. The female breast soft-tissue layer is a spring-based approximation on the chest bone with no bench or floor collision, not a validated tissue simulation.
-4. **Backend.** Accounts and data remain local to this browser. There is no cloud authentication, synchronization, password recovery, email verification, cloud photo storage or push reminder service. Nothing was deployed.
+4. **Backend.** Accounts and data remain local to this browser. There is no cloud authentication, synchronization, password recovery, email verification, cloud photo storage or push reminder service. The app is hosted publicly; see Deployment below.
 5. **Catalogue coverage.** 149 of the planned 271 exercises are present. Ten registry muscles have no direct exercise and are disclosed in the UI. The requirements audit is in `docs/requirements-audit.md` and the licence register is in `docs/asset-register.md`.
 6. **Other gaps:** progress photos, tendon/ligament datasets, correct-vs-incorrect demonstrations, drag-to-reschedule, food preferences/allergies, subscriptions, and automated application tests.
 7. **Current checks:** `npm run build` and `npm run validate` pass. The validation checks every exercise pattern has a motion spec, keys run from 0 to 1, angles are finite and in a plausible range, and phase timing matches the written phases (72 patterns used / 72 defined, no motion problems). Headless Chromium checks opened all 149 exercise pages (sweep), the female model, and the new viewer controls (Muscles / Muscles + bones / Bones, bone opacity, target isolation, equipment and soft-tissue toggles, Left/Right/Top/Close-up views, frame step, male/female switch) with the timeline kept unchanged when modes change. Details and screenshots are listed in `docs/requirements-audit.md`. A 2–4 second rig build was measured in the headless software renderer on desktop; real phone performance, physical-device gestures and expert technique reviews were not checked. A Train filter check (`work-anatomy-reference/filter-check.log`) confirmed in the UI: Chest shows 23 of 149 exercises, Back shows 43, the specific-muscle selector (Pectoralis major) shows 22, clearing all shows 149, the same Chest count appears at a 390 x 844 mobile viewport, and no console errors occurred. Screenshots of the three cable fly variations were reviewed: two connected cables, high pulleys for cable crossover and high-to-low, low pulleys for low-to-high.
+
+## Deployment
+
+- Public site (production, published): https://strive-q281ak.freebuff.site
+- Hosted build: `dist-deploy` with `worker.mjs` and `deploy.json` (Cloudflare Workers static assets with a single-page-app fallback to `index.html`).
+- Host file limit: 25 MiB per file. The two full-resolution desktop muscle GLBs (about 39 MB each) cannot be uploaded. In `dist-deploy` they are replaced by the 4.8 MB mobile-resolution muscle GLBs. The local `dist` build keeps the full files. `AnatomyViewer` falls back to the mobile muscle file if a full file fails to load.
+- Git: local repository only. No STRIVE remote exists in the connected GitHub account and no push credentials are available locally, so the commit is not on GitHub.
+- Live checks (2026-12-23): headless Chromium loaded the live site and confirmed the Train filters (Chest 23 of 149, Back 43, Pectoralis major 22, 149 when cleared), the three cable fly pages, the female anatomy Combined view with the breast-tissue layer, the 390 x 844 mobile Chest filter, and 0 console errors.
 
 ## Project structure
 
@@ -77,7 +85,7 @@ src/lib/fitness.ts          body metrics, program/warm-up/cooldown generation, a
 src/lib/exerciseRig.ts      runtime skeleton, automatic skin weights, pose solver, muscle highlight and bulge
 src/lib/exerciseProps.ts    procedural equipment placed from live joint positions
 src/data/exerciseMotions.ts 72 authored motion patterns and pose sampler for all 149 exercises
-src/components/AnatomyViewer.tsx   licensed GLB anatomy viewer; explicit missing-asset state
+src/components/AnatomyViewer.tsx   licensed GLB anatomy viewer with fallback to the mobile muscle file; explicit missing-asset state
 src/components/ExerciseViewer.tsx  3D exercise demonstration viewer (procedural rig, playback and camera controls)
 src/screens/*               Auth, Onboarding, Home, Anatomy, Train, ExerciseDetail, ActiveWorkout, Progress, Profile
 scripts/validate.ts         catalogue integrity check
@@ -91,6 +99,7 @@ docs/exercise-research.md   sources, what was read, bench press example, soft-ti
 docs/exercise-registry.md   master list of all 149 exercises with research and test status
 docs/exercise-registry.json full per-exercise records
 docs/exercise-tracker.csv    completion matrix (every exercise: not ready for release)
+worker.mjs, deploy.json      static-asset worker and deploy manifest for the hosted site
 ```
 
 ## Asset licensing
