@@ -1,0 +1,17 @@
+{
+  "name": "STRIVE — No More Excuses.",
+  "short_name": "STRIVE",
+  "description": "Interactive anatomy, exercise education and training.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#08090A",
+  "theme_color": "#08090A",
+  "icons": [
+    {
+      "src": "/strive-logo.webp",
+      "sizes": "1280x1280",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}

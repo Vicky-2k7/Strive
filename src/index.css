@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root {
+  height: 100%;
+  background: #08090A;
+  color: #F4F5F5;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+body {
+  font-family: Inter, system-ui, sans-serif;
+  margin: 0;
+}
+
+* { box-sizing: border-box; }
+
+.font-display { letter-spacing: 0.01em; }
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.safe-top { padding-top: env(safe-area-inset-top, 0px); }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+input, select, textarea, button { font: inherit; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid #659477;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+@keyframes strive-pulse { 0%,100% { opacity: .35 } 50% { opacity: .8 } }
+.skeleton { background: #181A1D; animation: strive-pulse 1.4s ease-in-out infinite; border-radius: 6px; }
