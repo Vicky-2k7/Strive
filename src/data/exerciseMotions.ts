@@ -782,6 +782,93 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
     join(bodyRot([-68, 0, 0], [0, -0.3, 0.02]), torso(4), arms(-18, 20, -44), legs(-20, 30, 8, -12)),
     { camera: 'side', surface: 'bench', duration: 3.4 },
   ),
+
+  // ---------------- variation pass: different position, grip or lever ----------------
+  db_bench_press: cycle(
+    join(SUPINE, arms(-86, -10, -14), legs(20, 30, 8, 0), torso(0, 2)),
+    join(SUPINE, arms(-32, -10, -98), legs(20, 30, 8, 0), torso(0, 2)),
+    { camera: 'quarter', surface: 'bench', duration: 5 },
+  ),
+  incline_db_press: cycle(
+    join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-76, -10, -14), legs(-5, 65, 8, 0), torso(0, 2)),
+    join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-26, -10, -98), legs(-5, 65, 8, 0), torso(0, 2)),
+    { camera: 'quarter', surface: 'bench', duration: 5 },
+  ),
+  tbar_row: cycle(
+    join(bodyRot([58, 0, 0], [0, -0.15, -0.06]), torso(6, 4), arms(-52, -16, -110), legs(-72, 36, 10, -14)),
+    join(bodyRot([58, 0, 0], [0, -0.15, -0.06]), torso(6, 4), arms(-52, -16, -8), legs(-72, 36, 10, -14)),
+    { camera: 'side', surface: 'floor', duration: 4.4 },
+  ),
+  rear_delt_fly: cycle(
+    join(bodyRot([0, 0, 0], [0, -0.07, -0.04]), torso(58, 10, -16), arms(0, 88, -14), legs(-36, 42, 6)),
+    join(bodyRot([0, 0, 0], [0, -0.07, -0.04]), torso(58, 10, -16), arms(0, -2, -12), legs(-36, 42, 6)),
+    { camera: 'quarter', surface: 'floor', duration: 4.2 },
+  ),
+  smith_squat: cycle(
+    join(STAND, torso(2, 0), arms(-58, 44, -126), legs(0, 0, 8)),
+    join(bodyRot([0, 0, 0], [0, -0.46, 0.1]), torso(12, 4, -6), arms(-58, 44, -126), legs(-92, 100, 10, -20)),
+    { camera: 'quarter', duration: 5, anchor: 'back' },
+  ),
+  reverse_lunge: cycle(
+    join(STAND, torso(2, 0), arms(0, -12, -10), legs(0, 0, 4)),
+    join(bodyRot([0, 0, 0], [0, -0.42, 0]), torso(4, 2), arms(0, -12, -10), { thighL: [-86, 0, 4], shinL: [96, 0, 0], thighR: [12, 0, -4], shinR: [80, 0, 0], footR: [34, 0, 0] }),
+    { camera: 'side', duration: 5, surface: 'floor' },
+  ),
+  walking_lunge: cycle(
+    join(STAND, torso(6, 0), arms(0, -12, -10), legs(0, 0, 4)),
+    join(bodyRot([0, 0, 0], [0, -0.42, 0.02]), torso(12, 2), arms(0, -12, -10), { thighL: [-86, 0, 4], shinL: [96, 0, 0], thighR: [16, 0, -4], shinR: [72, 0, 0], footR: [34, 0, 0] }),
+    { camera: 'quarter', duration: 5, surface: 'floor' },
+  ),
+  split_squat: cycle(
+    join(STAND, torso(2, 0), arms(0, -12, -92), legs(0, 0, 4)),
+    join(bodyRot([0, 0, 0], [0, -0.42, 0.06]), torso(10, 3), arms(0, -12, -92), { thighL: [-88, 0, 4], shinL: [96, 0, 0], thighR: [18, 0, -4], shinR: [68, 0, 0], footR: [32, 0, 0] }),
+    { camera: 'quarter', duration: 5, surface: 'floor' },
+  ),
+  rope_pushdown: cycle(
+    join(STAND, torso(8, 3), arms(0, -18, -6), legs(0, 0, 4)),
+    join(STAND, torso(6, 1), arms(0, -8, -108), legs(0, 0, 4)),
+    { camera: 'quarter', duration: 4 },
+  ),
+  single_arm_pushdown: cycle(
+    join(STAND, torso(8, 4), arms(-6, -14, -92), { upperArmR: [0, 0, 14], forearmR: [-8, 0, 0], handR: [0, 0, 0] }),
+    join(STAND, torso(8, 4), arms(-6, -14, -92), { upperArmR: [0, 0, 14], forearmR: [-108, 0, 0], handR: [0, 0, 0] }),
+    { camera: 'quarter', duration: 4 },
+  ),
+  alt_db_curl: custom(
+    [
+      [0, join(STAND, torso(0, 0), { upperArmL: [-4, 0, -12], forearmL: [-126, 0, 0], upperArmR: [-2, 0, 12], forearmR: [-8, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }), 0.8],
+      [0.25, join(STAND, torso(0, 0), { upperArmL: [-2, 0, -12], forearmL: [-8, 0, 0], upperArmR: [-4, 0, 12], forearmR: [-126, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }), 0.8],
+      [0.5, join(STAND, torso(0, 0), { upperArmL: [-4, 0, -12], forearmL: [-126, 0, 0], upperArmR: [-2, 0, 12], forearmR: [-8, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }), 0.8],
+      [0.75, join(STAND, torso(0, 0), { upperArmL: [-2, 0, -12], forearmL: [-8, 0, 0], upperArmR: [-4, 0, 12], forearmR: [-126, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }), 0.8],
+      [1, join(STAND, torso(0, 0), { upperArmL: [-4, 0, -12], forearmL: [-126, 0, 0], upperArmR: [-2, 0, 12], forearmR: [-8, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }), 0.8],
+    ],
+    { camera: 'quarter', duration: 4.4 },
+  ),
+  banded_lateral_walk: cycle(
+    join(bodyRot([0, 0, 0], [0, -0.27, 0]), torso(6, 0), arms(-34, 18, -78), legs(-62, 76, 24, 0)),
+    join(bodyRot([0, 0, 0], [0, -0.27, 0]), torso(6, 0), arms(-34, 18, -78), legs(-62, 76, 10, 0)),
+    { camera: 'front', surface: 'floor', duration: 4.2 },
+  ),
+  cable_hip_adduction: cycle(
+    join(STAND, torso(2, 4, 0, 0, 4), arms(-14, 30, -88), { thighL: [-4, 0, 26], shinL: [6, 0, 0], footL: [0, 0, 0], thighR: [0, 0, -2], shinR: [4, 0, 0], footR: [0, 0, 0] }),
+    join(STAND, torso(2, 4, 0, 0, 4), arms(-14, 30, -88), { thighL: [-4, 0, -4], shinL: [6, 0, 0], footL: [0, 0, 0], thighR: [0, 0, -2], shinR: [4, 0, 0], footR: [0, 0, 0] }),
+    { camera: 'front', duration: 4 },
+  ),
+  single_leg_calf_raise: cycle(
+    join(bodyRot([0, 0, 0], [0, 0.06, 0]), torso(0, 0), arms(0, -12, -8), { thighL: [0, 0, 3], shinL: [0, 0, 0], footL: [40, 0, 0], thighR: [-34, 0, -5], shinR: [66, 0, 0], footR: [16, 0, 0] }),
+    join(bodyRot([0, 0, 0], [0, 0, 0]), torso(0, 0), arms(0, -12, -8), { thighL: [0, 0, 3], shinL: [0, 0, 0], footL: [0, 0, 0], thighR: [-34, 0, -5], shinR: [66, 0, 0], footR: [16, 0, 0] }),
+    { camera: 'side', duration: 3.4, surface: 'floor' },
+  ),
+  suitcase_carry: custom(
+    [
+      [0, join(bodyRot([0, 0, 0], [0, -0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [-20, 0, 3], shinL: [14, 0, 0], thighR: [14, 0, -3], shinR: [6, 0, 0], footL: [0, 0, 0], footR: [10, 0, 0] }), 0.4],
+      [0.25, join(bodyRot([0, 0, 0], [0, 0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [0, 0, 3], shinL: [4, 0, 0], thighR: [-10, 0, -3], shinR: [24, 0, 0], footL: [4, 0, 0], footR: [0, 0, 0] }), 0.45],
+      [0.5, join(bodyRot([0, 0, 0], [0, -0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [14, 0, 3], shinL: [6, 0, 0], thighR: [-20, 0, -3], shinR: [14, 0, 0], footL: [10, 0, 0], footR: [0, 0, 0] }), 0.4],
+      [0.75, join(bodyRot([0, 0, 0], [0, 0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [-10, 0, 3], shinL: [24, 0, 0], thighR: [0, 0, -3], shinR: [4, 0, 0], footL: [0, 0, 0], footR: [4, 0, 0] }), 0.45],
+      [1, join(bodyRot([0, 0, 0], [0, -0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [-20, 0, 3], shinL: [14, 0, 0], thighR: [14, 0, -3], shinR: [6, 0, 0], footL: [0, 0, 0], footR: [10, 0, 0] }), 0.4],
+    ],
+    { camera: 'quarter', duration: 3.2 },
+  ),
 };
 
 export function motionFor(pattern: Pattern, exerciseId?: string): MotionSpec {

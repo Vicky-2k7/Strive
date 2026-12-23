@@ -84,7 +84,7 @@ The full machine-readable record is in `docs/exercise-registry.json` (id `bb_ben
 | Research status | References verified (see section 3) |
 | Animation status | Implemented on the procedural rig; 4 phases; not biomechanically reviewed; no spotter, rack or safety arms modelled; bar path is simplified |
 
-The same pattern (`press_flat`) is used by dumbbell bench press and close-grip bench press. The brief asks for separate movement specifications for each variation. A second pass added 44 per-exercise motion overrides (`EXERCISE_MOTION_OVERRIDES` in `src/data/exerciseMotions.ts`) for variations that differ in body position, grip or lever. Remaining variations still share a pattern (for example dumbbell and barbell flat press, barbell row and T-bar row, smith squat and back squat). This is a known gap.
+The same pattern (`press_flat`) is used by dumbbell bench press and close-grip bench press. The brief asks for separate movement specifications for each variation. A second pass added 44 per-exercise motion overrides (`EXERCISE_MOTION_OVERRIDES` in `src/data/exerciseMotions.ts`) for variations that differ in body position, grip or lever. A third pass added 15 more (59 total), including dumbbell flat and incline press, T-bar row, rear-delt fly, smith squat, reverse lunge, walking lunge, split squat, rope pushdown, single-arm pushdown, alternating dumbbell curl, banded lateral walk, standing cable hip adduction, single-leg calf raise and suitcase carry. Remaining variations share a pattern where the movement path is the same and only the equipment or grip width changes (for example barbell and dumbbell curl, cable and machine lateral raise, barbell and dumbbell shrug).
 
 ## 5. Female soft tissue in the exercise viewer
 
@@ -139,7 +139,7 @@ Limits of this pass:
 ## 7. Reference gaps to close before release
 
 1. Individually research the remaining exercises against at least two independent sources each.
-2. Split the remaining shared patterns into separate motion specifications where the variation changes joint motion (44 overrides exist; dumbbell versus barbell flat press, barbell row versus T-bar row, smith squat versus back squat and others still share a pattern).
+2. Split any remaining shared patterns into separate motion specifications where the variation changes joint motion (59 overrides exist; the remaining shared patterns are mostly the same movement path with different equipment, for example barbell versus dumbbell curl).
 3. Add the 10-step educational sequence (equipment introduction, setup, body positioning, start, initiation, concentric, transition, eccentric, repetition, safe completion).
 4. Add an explicit correct-versus-incorrect comparison, labelled as a mistake with correction cues.
 5. Obtain qualified review by an exercise professional and a physiotherapist or biomechanics specialist before any accuracy or safety claim.
