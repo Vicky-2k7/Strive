@@ -142,8 +142,19 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
   const mid = new THREE.Vector3();
   const chest = new THREE.Vector3();
   const pelvis = new THREE.Vector3();
+  const kneeL = new THREE.Vector3();
+  const kneeR = new THREE.Vector3();
+  const ankleL = new THREE.Vector3();
+  const footR = new THREE.Vector3();
   const q = new THREE.Quaternion();
   const tmp = new THREE.Vector3();
+  const barAxis = new THREE.Vector3(1, 0, 0);
+  // Single-hand cable attachments: the cable must run to the hand that holds it, not to the midpoint of both hands.
+  const singleHandCable: Record<string, 'L' | 'R'> = { single_arm_pushdown: 'R', single_arm_cable_row: 'L', bayesian_curl: 'L', high_cable_curl: 'R', cable_lateral_raise: 'R' };
+  const ankleCable = exerciseId === 'cable_hip_abduction' || exerciseId === 'cable_hip_adduction';
+  const kickbackCable = exerciseId === 'cable_kickback';
+  const singleDumbbell = exerciseId === 'suitcase_carry';
+  const kneeBand = exerciseId === 'banded_lateral_walk' || exerciseId === 'clamshell';
 
   const refresh = (rig: ExerciseRig) => {
     rig.boneWorld('handL', handL);
@@ -172,8 +183,15 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
         bar.position.copy(pelvis).add(tmp);
         bar.quaternion.copy(q);
       } else {
+        // Hand-held bar: sit at the midpoint and run the bar through both hands so the grip stays on the bar.
         bar.position.copy(mid);
-        bar.quaternion.identity();
+        tmp.copy(handR).sub(handL);
+        if (tmp.lengthSq() > 1e-6) {
+          tmp.normalize();
+          bar.quaternion.setFromUnitVectors(barAxis, tmp);
+        } else {
+          bar.quaternion.identity();
+        }
       }
     });
   } else if (has('dumbbell')) {
@@ -183,13 +201,14 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
       const rig = props.rig;
       if (!rig) return;
       refresh(rig);
+      // One-hand carries hold a single dumbbell in the working right hand.
+      dl.visible = !singleDumbbell;
       dl.position.copy(handL);
       dr.position.copy(handR);
-      if (pattern === 'lateral_raise' || pattern === 'front_raise' || pattern === 'carry') {
-        // Keep the handle in the hand and the plates pointing along the arm.
-        rig.bones.get('handL')!.getWorldQuaternion(dl.quaternion);
-        rig.bones.get('handR')!.getWorldQuaternion(dr.quaternion);
-      }
+      // The dumbbell handle follows each hand's rotation in every exercise, so curls, presses,
+      // hammer curls and raises keep the handle inside the grip instead of floating in world axes.
+      rig.bones.get('handL')!.getWorldQuaternion(dl.quaternion);
+      rig.bones.get('handR')!.getWorldQuaternion(dr.quaternion);
     });
   } else if (has('kettlebell')) {
     const bell = makeKettlebell();
@@ -211,7 +230,7 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
     });
   }
 
-  const stack = has('cable') || has('machine') || has('leg-press') || floorPattern;
+  const stack = has('cable') || has('machine') || has('leg-press');
   if (stack && pattern === 'cable_fly' && has('cable')) {
     // Cable fly variations: two columns (one per hand), two connected cables and a pulley height per variation.
     // Cable crossover and high-to-low use high pulleys; low-to-high uses low pulleys.
@@ -254,33 +273,84 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
       const rig = props.rig;
       if (!rig) return;
       refresh(rig);
-      const side = pattern === 'row_cable' ? 1 : pattern === 'face_pull' || pattern === 'pallof' ? -1 : 1;
-      column.position.set(side * 1.0, 0, mid.z + (pattern === 'pallof' ? 0.15 : pattern === 'row_cable' ? -0.15 : 0.45));
-      if (!(has('cable') || floorPattern)) return;
-      if (floorPattern) {
-        const sledEnd = new THREE.Vector3(side * 0.5, 0.42, mid.z + 0.75);
-        setSegment(cable, mid, sledEnd, 0.009);
-      } else {
-        const high = ['pushdown', 'pulldown', 'face_pull', 'woodchop', 'straight_arm_pulldown'].includes(pattern);
-        const low = ['row_cable', 'cable_lateral_raise', 'external_rotation'].includes(pattern);
-        const pulley = new THREE.Vector3(column.position.x, high ? 1.95 : low ? 0.3 : 1.0, column.position.z);
-        setSegment(cable, mid, pulley, 0.008);
+      if (ankleCable) {
+        // Ankle cuff: low pulley beside the working leg and the cable tied to the ankle.
+        rig.boneWorld('footL', ankleL);
+        column.position.set(-0.85, 0, ankleL.z + 0.35);
+        const pulley = tmp.set(-0.62, 0.24, ankleL.z + 0.3);
+        setSegment(cable, ankleL, pulley, 0.008);
+        return;
       }
+      if (kickbackCable) {
+        // Cable kickback: the strap sits on the working right ankle and runs back to a low pulley behind the body.
+        rig.boneWorld('footR', footR);
+        column.position.set(-0.85, 0, pelvis.z - 0.55);
+        const pulley = tmp.set(-0.62, 0.22, pelvis.z - 0.42);
+        setSegment(cable, footR, pulley, 0.008);
+        return;
+      }
+      // With a side camera the column sits on the far side (-x) so it never blocks the figure.
+      const baseSide = pattern === 'row_cable' ? 1 : pattern === 'face_pull' || pattern === 'pallof' ? -1 : 1;
+      const side = motion.camera === 'side' ? -Math.abs(baseSide) : baseSide;
+      column.position.set(side * 1.0, 0, mid.z + (pattern === 'pallof' ? 0.15 : pattern === 'row_cable' ? -0.15 : 0.45));
+      if (!has('cable')) return;
+      const high = ['pushdown', 'pulldown', 'face_pull', 'woodchop', 'straight_arm_pulldown', 'crunch'].includes(pattern) || exerciseId === 'high_cable_curl';
+      const low = ['row_cable', 'cable_lateral_raise', 'external_rotation', 'kickback', 'kickback_triceps', 'curl', 'preacher_curl', 'abduction', 'adduction', 'bayesian_curl'].includes(pattern);
+      const pulley = new THREE.Vector3(column.position.x, high ? 1.95 : low ? 0.3 : 1.0, column.position.z);
+      const single = singleHandCable[exerciseId ?? ''];
+      const attached = single === 'L' ? handL : single === 'R' ? handR : mid;
+      setSegment(cable, attached, pulley, 0.008);
     });
   }
 
-  if (has('pullup-bar')) {
+  if (has('pullup-bar') || pattern === 'pullup') {
     const bar = mesh(unitCylinder, steel(), [0, 0, 0], [0, 0, Math.PI / 2]);
     bar.scale.set(0.02, 1.3, 0.02);
     props.group.add(bar);
-    for (const side of [-1, 1]) {
-      props.group.add(mesh(new THREE.BoxGeometry(0.05, 2.4, 0.05), frame(), [side * 0.66, 1.2, 0]));
-    }
+    const postGeom = new THREE.BoxGeometry(0.05, 2.6, 0.05);
+    props.track(postGeom);
+    const postL = mesh(postGeom, frame(), [-0.66, 1.3, 0]);
+    const postR = mesh(postGeom, frame(), [0.66, 1.3, 0]);
+    props.group.add(postL, postR);
     props.add(() => {
       const rig = props.rig;
       if (!rig) return;
       refresh(rig);
       bar.position.set(0, Math.max(handL.y, handR.y) + 0.03, mid.z);
+      postL.position.z = mid.z;
+      postR.position.z = mid.z;
+    });
+  }
+
+  if (pattern === 'dip') {
+    // Parallel dip bars: one bar under each hand with a support down to the floor.
+    const barGeom = unitCylinder.clone();
+    const gripGeom = unitCylinder.clone();
+    const postGeom = new THREE.BoxGeometry(0.05, 1, 0.05);
+    props.track(barGeom);
+    props.track(gripGeom);
+    props.track(postGeom);
+    const dipBars: Array<{ bar: THREE.Mesh; grip: THREE.Mesh; post: THREE.Mesh; side: number }> = [];
+    for (const side of [-1, 1]) {
+      const bar = mesh(barGeom, steel(), [side * 0.36, 1.2, 0], [Math.PI / 2, 0, 0]);
+      bar.scale.set(0.02, 0.95, 0.02);
+      const grip = mesh(gripGeom, rubber(), [side * 0.36, 1.22, 0], [Math.PI / 2, 0, 0]);
+      grip.scale.set(0.028, 0.18, 0.028);
+      const post = mesh(postGeom, frame(), [side * 0.36, 0.6, 0]);
+      props.group.add(bar, grip, post);
+      dipBars.push({ bar, grip, post, side });
+    }
+    props.add(() => {
+      const rig = props.rig;
+      if (!rig) return;
+      refresh(rig);
+      const topY = Math.max(handL.y, handR.y) + 0.04;
+      for (const item of dipBars) {
+        item.bar.position.set(item.side * 0.36, topY, mid.z);
+        item.grip.position.set(item.side * 0.36, topY + 0.02, mid.z);
+        item.post.scale.set(0.05, Math.max(0.1, topY), 0.05);
+        item.post.position.set(item.side * 0.36, topY / 2, mid.z);
+      }
     });
   }
 
@@ -292,6 +362,13 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
       const rig = props.rig;
       if (!rig) return;
       refresh(rig);
+      if (kneeBand) {
+        // Loop band around the legs, just above the knees (lateral walks) or around the thighs (clamshell).
+        rig.boneWorld('shinL', kneeL);
+        rig.boneWorld('shinR', kneeR);
+        setSegment(band, kneeL, kneeR, 0.012);
+        return;
+      }
       setSegment(band, mid, tmp.set(0.55, 0.08, mid.z + 0.15), 0.012);
     });
   }
@@ -331,14 +408,22 @@ export function createProps(equipment: Equipment[], pattern: Pattern, motion: Mo
     });
   }
 
-  if (floorPattern && !stack) {
+  if (floorPattern) {
     const sled = makeSled();
-    props.group.add(sled);
+    const strap = mesh(unitCylinder, cableMat());
+    props.track(strap.geometry);
+    props.group.add(sled, strap);
     props.add(() => {
       const rig = props.rig;
       if (!rig) return;
       refresh(rig);
-      sled.position.set(0, 0, mid.z + 0.65);
+      // In the push the sled is in front of the figure (+z); in the pull it trails behind (-z).
+      const dir = pattern === 'sled_pull' ? -1 : 1;
+      const sledZ = mid.z + dir * 0.65;
+      sled.position.set(0, 0, sledZ);
+      // Strap runs from the hands to the sled handles on the side that faces the figure.
+      tmp.set(0, 0.58, sledZ - dir * 0.26);
+      setSegment(strap, mid, tmp, 0.009);
     });
   }
 

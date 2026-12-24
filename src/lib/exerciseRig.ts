@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { detailedPartInfoByName, type DetailedPartInfo } from './detailedAnatomy';
+import { shapeBreastGeometry } from './breastShape';
 
 export type V3 = [number, number, number];
 /** Joint rotations in degrees (XYZ Euler, model axes: +x is the model's left, +y up, +z front). `rootPos` offsets the pelvis in metres. */
@@ -99,7 +100,7 @@ export const RIG_COLORS = {
   secondary: '#e5b23f',
   stabilizer: '#4c8f8a',
   bone: '#d8d2c2',
-  softTissue: '#b39d92',
+  softTissue: '#c9a36b',
 } as const;
 
 function makeMaterials(): RigMaterials {
@@ -109,7 +110,7 @@ function makeMaterials(): RigMaterials {
     secondary: new THREE.MeshStandardMaterial({ color: RIG_COLORS.secondary, emissive: '#9b6a0c', emissiveIntensity: 0.35, roughness: 0.66, metalness: 0 }),
     stabilizer: new THREE.MeshStandardMaterial({ color: RIG_COLORS.stabilizer, emissive: '#1c4a46', emissiveIntensity: 0.25, roughness: 0.8, metalness: 0 }),
     bone: new THREE.MeshStandardMaterial({ color: RIG_COLORS.bone, roughness: 0.72, metalness: 0, transparent: true, opacity: 0.55, depthWrite: false }),
-    softTissue: new THREE.MeshStandardMaterial({ color: RIG_COLORS.softTissue, roughness: 0.86, metalness: 0, transparent: true, opacity: 0.9 }),
+    softTissue: new THREE.MeshStandardMaterial({ color: RIG_COLORS.softTissue, roughness: 0.9, metalness: 0, transparent: true, opacity: 0.94 }),
   };
 }
 
@@ -179,7 +180,9 @@ export class ExerciseRig {
     skeletonScene.traverse((node) => {
       const mesh = node as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const skinned = this.skinMesh(mesh, segments, 'rigid');
+      // Per-vertex skinning keeps every bone inside the muscle envelope when joints bend.
+      // Rigid single-bone binding made long bones and the pelvis swing out of the limbs.
+      const skinned = this.skinMesh(mesh, segments, 'per-vertex');
       if (!skinned) return;
       this.group.add(skinned.mesh);
       skinned.mesh.material = this.materials.bone;
@@ -199,7 +202,9 @@ export class ExerciseRig {
       softScene.traverse((node) => {
         const mesh = node as THREE.Mesh;
         if (!mesh.isMesh) return;
-        const clone = new THREE.Mesh(mesh.geometry.clone(), this.materials.softTissue);
+        const geometry = mesh.geometry.clone();
+        shapeBreastGeometry(geometry);
+        const clone = new THREE.Mesh(geometry, this.materials.softTissue);
         clone.name = mesh.name;
         clone.frustumCulled = false;
         clone.renderOrder = 2;

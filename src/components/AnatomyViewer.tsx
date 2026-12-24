@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ANATOMY_STRUCTURES, ATTRIBUTION, jointAnchor, type AnatomyStructure } from 'open-anatomy-3d';
 import { BODY_JOURNEY_ATTRIBUTION, detailedPartInfoByName } from '../lib/detailedAnatomy';
+import { shapeBreastGeometry } from '../lib/breastShape';
 import { REFERENCE_ANATOMY_ATTRIBUTION } from '../data/visualAssets';
 import {
   ANATOMY_MODEL_ASSETS,
@@ -66,7 +67,7 @@ interface Runtime {
 
 const DEEP_MUSCLES = new Set<string>(muscleLayers.deep as string[]);
 const SKIN_COLOR = '#b6a396';
-const SOFT_TISSUE_COLOR = '#c79a9e';
+const SOFT_TISSUE_COLOR = '#c9a36b';
 const BONE_COLOR = '#d9d3c1';
 const BASE_BONE_COLOR = '#cfd3d6';
 const NATURAL_MUSCLE_COLOR = '#a55c52';
@@ -264,7 +265,8 @@ export default function AnatomyViewer({
             prepareMesh(mesh, { structureKey: structure.key, type: 'surface', mappedMuscleIds: [] }, new THREE.Color(SKIN_COLOR), 0.92);
             skinMeshes.push(mesh);
             meshes.push(mesh);
-          } else if (structure.key === 'breast_l' || structure.key === 'breast_r') {
+          } else if ((structure.key === 'breast_l' || structure.key === 'breast_r') && !softGltf) {
+            // Fallback only: the round base-model breast meshes are hidden when the study contour layer is present.
             prepareMesh(mesh, { structureKey: structure.key, type: 'soft-tissue', mappedMuscleIds: [] }, new THREE.Color(SOFT_TISSUE_COLOR), 0.9);
             meshes.push(mesh);
           } else if (structure.system === 'skeleton') {
@@ -310,6 +312,10 @@ export default function AnatomyViewer({
           softGltf.scene.traverse((node) => {
             const mesh = node as THREE.Mesh;
             if (!mesh.isMesh) return;
+            // Clone the geometry, then reshape it to the broad reference pad that follows the pectoral region.
+            const geometry = mesh.geometry.clone();
+            shapeBreastGeometry(geometry);
+            mesh.geometry = geometry;
             prepareMesh(mesh, { structureKey: 'breast_soft_tissue', type: 'soft-tissue', mappedMuscleIds: [], partLabel: mesh.name || 'Breast soft tissue' }, new THREE.Color(SOFT_TISSUE_COLOR), 0.9);
             meshes.push(mesh);
           });

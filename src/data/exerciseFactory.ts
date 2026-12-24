@@ -1,5 +1,5 @@
 import type { Exercise, Equipment, Difficulty, Pattern } from '../types';
-import { PATTERN_PHASES } from './patternPhases';
+import { phasesForExercise } from './patternPhases';
 
 export interface Spec {
   n: string;
@@ -59,6 +59,6 @@ export function make(s: Spec, id: string): Exercise {
     beginnerAlt: s.beg,
     advancedAlt: s.adv,
     substitution: s.sub,
-    phases: PATTERN_PHASES[s.p],
+    phases: phasesForExercise(id, s.p),
   };
 }

@@ -68,21 +68,33 @@ function join(...parts: RigPose[]): RigPose {
   return Object.assign({}, ...parts);
 }
 
-function cycle(a: RigPose, b: RigPose, opts: { duration?: number; camera: CameraHint; anchor?: PropAnchor; surface?: MotionSpec['surface']; effortB?: number }): MotionSpec {
+function cycle(a: RigPose, b: RigPose, opts: { duration?: number; camera: CameraHint; anchor?: PropAnchor; surface?: MotionSpec['surface']; effortB?: number; start?: 'top' | 'bottom' }): MotionSpec {
+  // A is the contracted or top pose. B is the stretched or bottom pose.
+  // start 'bottom': opens in B (phase 1 = start, 2 = lift, 3 = top hold, 4 = lower).
+  // start 'top': opens in A (phase 1 = top, 2 = lower, 3 = lift, 4 = finish at top).
   const effortB = opts.effortB ?? 0.2;
+  const top = opts.start === 'top';
   return {
     duration: opts.duration ?? 4.2,
     camera: opts.camera,
     anchor: opts.anchor ?? 'hands',
     surface: opts.surface ?? null,
     phaseProgress: [0, 0.25, 0.5, 0.75, 1],
-    keys: [
-      { t: 0, pose: a, effort: 0.15 },
-      { t: 0.25, pose: b, effort: effortB },
-      { t: 0.5, pose: a, effort: 1 },
-      { t: 0.75, pose: b, effort: effortB },
-      { t: 1, pose: a, effort: 0.15 },
-    ],
+    keys: top
+      ? [
+          { t: 0, pose: a, effort: 0.15 },
+          { t: 0.25, pose: a, effort: 0.15 },
+          { t: 0.5, pose: b, effort: Math.max(effortB, 0.3) },
+          { t: 0.75, pose: a, effort: 1 },
+          { t: 1, pose: a, effort: 0.3 },
+        ]
+      : [
+          { t: 0, pose: b, effort: 0.12 },
+          { t: 0.25, pose: b, effort: Math.min(0.35, 0.12 + effortB * 0.4) },
+          { t: 0.5, pose: a, effort: 1 },
+          { t: 0.75, pose: a, effort: 1 },
+          { t: 1, pose: b, effort: 0.15 },
+        ],
   };
 }
 
@@ -116,17 +128,17 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   press_flat: cycle(
     join(SUPINE, arms(-88, -8, -6), legs(20, 30, 8, 0), torso(0, 2)),
     join(SUPINE, arms(-34, -8, -96), legs(20, 30, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   press_incline: cycle(
     join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-78, -8, -8), legs(-5, 65, 8, 0), torso(0, 2)),
     join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-28, -8, -98), legs(-5, 65, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   press_decline: cycle(
     join(bodyRot([-108, 0, 0], [0, -0.3, 0.05]), arms(-84, -8, -6), legs(-20, 80, 8, 0), torso(0, 2)),
     join(bodyRot([-108, 0, 0], [0, -0.3, 0.05]), arms(-40, -8, -92), legs(-20, 80, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   fly: cycle(
     join(SUPINE, arms(-82, 6, -18), legs(20, 30, 8, 0), torso(0, 2)),
@@ -134,23 +146,23 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
     { camera: 'quarter', surface: 'bench', duration: 4.6 },
   ),
   cable_fly: cycle(
-    join(bodyRot([0, 0, 0], [0, 0, 0]), torso(6, 0), arms(-80, 26, -16, { y: 28 }), legs(-6, 8, 5)),
-    join(bodyRot([0, 0, 0], [0, 0, 0]), torso(4, 0), arms(-76, 58, -18, { y: -8 }), legs(-6, 8, 5)),
+    join(bodyRot([0, 0, 0], [0, 0, 0]), torso(6, 0), arms(-78, -22, -24), legs(-6, 8, 5)),
+    join(bodyRot([0, 0, 0], [0, 0, 0]), torso(4, 0), arms(-78, 54, -20), legs(-6, 8, 5)),
     { camera: 'quarter', duration: 4.6 },
   ),
   pushup: cycle(
     join(PRONE_FLOOR, arms(-61, 6, -6), PLANK_LEGS, torso(0, 0, -4)),
     join(PRONE_LOW, arms(-30, 8, -80), PUSHUP_LOW_LEGS, torso(0, -4, -4)),
-    { camera: 'quarter', surface: 'floor', duration: 4.4 },
+    { camera: 'quarter', surface: 'floor', duration: 4.4, start: 'top' },
   ),
   dip: cycle(
     join(bodyRot([0, 0, 0], [0, 0.24, 0]), arms(4, -10, -6), legs(-24, 70, 4, 10), torso(4)),
     join(bodyRot([0, 0, 0], [0, 0.08, 0]), arms(18, -10, -96), legs(-24, 70, 4, 10), torso(8, 4)),
-    { camera: 'quarter', duration: 4.2 },
+    { camera: 'quarter', duration: 4.2, start: 'top' },
   ),
   pullover: cycle(
-    join(SUPINE, arms(-166, -6, -12), legs(20, 30, 8, 0), torso(0, 0)),
     join(SUPINE, arms(-88, -6, -24), legs(20, 30, 8, 0), torso(0, 2)),
+    join(SUPINE, arms(-166, -6, -12), legs(20, 30, 8, 0), torso(0, 0)),
     { camera: 'quarter', surface: 'bench', duration: 4.6 },
   ),
 
@@ -198,16 +210,16 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   back_extension: cycle(
     join(bodyRot([74, 0, 0], [0, -0.26, 0]), torso(-16, -10, -8), arms(-24, 26, -100), legs(0, 0, 4, 30)),
     join(bodyRot([74, 0, 0], [0, -0.26, 0]), torso(30, 16, 8), arms(-24, 26, -100), legs(0, 0, 4, 30)),
-    { camera: 'side', surface: 'bench', duration: 4.8 },
+    { camera: 'side', surface: 'bench', duration: 4.8, start: 'top' },
   ),
   deadlift: cycle(
     join(STAND, torso(0, 0), arms(-4, -8, -6), legs(0, 0, 6)),
     join(bodyRot([55, 0, 0], [0, -0.22, -0.1]), torso(10, 8), arms(-73, -8, -6), legs(-98, 52, 8, -22)),
-    { camera: 'side', duration: 6, surface: 'floor' },
+    { camera: 'side', duration: 6, surface: 'floor', start: 'top' },
   ),
   shrug: cycle(
-    join(STAND, torso(0, -4), arms(6, -18, -8)),
-    join(STAND, torso(0, 2), arms(8, 2, -8)),
+    join(STAND, torso(0, -10), arms(8, -22, -8)),
+    join(STAND, torso(0, 4), arms(4, 2, -8)),
     { camera: 'quarter', duration: 3.6 },
   ),
   // ---------------- shoulders ----------------
@@ -276,12 +288,12 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   overhead_triceps: cycle(
     join(STAND, torso(0, -4), arms(-170, 8, -12), legs(0, 0, 4)),
     join(STAND, torso(0, -2), arms(-160, 10, -122), legs(0, 0, 4)),
-    { camera: 'quarter', duration: 4.2 },
+    { camera: 'quarter', duration: 4.2, start: 'top' },
   ),
   skullcrusher: cycle(
     join(SUPINE, arms(-95, -6, -10), legs(20, 30, 8, 0), torso(0, 2)),
     join(SUPINE, arms(-76, -6, -108), legs(20, 30, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 4.2 },
+    { camera: 'quarter', surface: 'bench', duration: 4.2, start: 'top' },
   ),
   kickback_triceps: cycle(
     join(bodyRot([0, 0, 0], [0, -0.04, 0]), torso(52, 8, -16), arms(22, -8, -8), legs(-26, 30, 6)),
@@ -328,9 +340,9 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   ),
   side_plank: custom(
     [
-      [0, join(bodyRot([0, 0, -90], [0, -0.73, 0]), torso(0, 0, 0, 0, -4), arms(-8, 80, -96), legs(0, 0, 0, 0)), 0.55],
-      [0.5, join(bodyRot([0, 0, -90], [0, -0.715, 0]), torso(0, 0, 0, 0, -2), arms(-8, 80, -96), legs(0, 0, 0, 0)), 0.7],
-      [1, join(bodyRot([0, 0, -90], [0, -0.73, 0]), torso(0, 0, 0, 0, -4), arms(-8, 80, -96), legs(0, 0, 0, 0)), 0.55],
+      [0, join(bodyRot([0, 0, -90], [0, -0.73, 0]), torso(0, 0, 0, 0, -4), arms(-24, -30, -92), legs(0, 0, 0, 0)), 0.55],
+      [0.5, join(bodyRot([0, 0, -90], [0, -0.715, 0]), torso(0, 0, 0, 0, -2), arms(-24, -30, -92), legs(0, 0, 0, 0)), 0.7],
+      [1, join(bodyRot([0, 0, -90], [0, -0.73, 0]), torso(0, 0, 0, 0, -4), arms(-24, -30, -92), legs(0, 0, 0, 0)), 0.55],
     ],
     { camera: 'front', surface: 'floor', duration: 5 },
   ),
@@ -347,7 +359,7 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   ab_wheel: cycle(
     join(KNEEL, torso(10, 2), arms(-64, -8, -8), legs(0, 96, 4, 36)),
     join(bodyRot([0, 0, 0], [0, -0.42, 0.16]), torso(52, 10), arms(-128, -6, -6), legs(-16, 96, 4, 36)),
-    { camera: 'side', surface: 'floor', duration: 5 },
+    { camera: 'side', surface: 'floor', duration: 5, start: 'top' },
   ),
   pallof: cycle(
     join(STAND, torso(2, 0), arms(-86, -4, -8), legs(0, 0, 5)),
@@ -357,7 +369,7 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   woodchop: cycle(
     join(bodyRot([0, 0, 0], [0, 0, 0]), torso(-6, -4, 0, 26), { upperArmL: [-148, 0, 44], upperArmR: [-148, 0, 44], forearmL: [-14, 0, 0], forearmR: [-14, 0, 0] }, legs(-14, 18, 6)),
     join(bodyRot([0, 0, 0], [0, -0.12, 0]), torso(26, 10, 0, -24), { upperArmL: [-34, 0, -18], upperArmR: [-34, 0, -18], forearmL: [-10, 0, 0], forearmR: [-10, 0, 0] }, legs(-42, 48, 8)),
-    { camera: 'quarter', duration: 4.6 },
+    { camera: 'quarter', duration: 4.6, start: 'top' },
   ),
   mountain_climber: custom(
     [
@@ -374,17 +386,17 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   squat_barbell: cycle(
     join(STAND, torso(0, 0), arms(-58, 44, -126), legs(0, 0, 6)),
     join(bodyRot([0, 0, 0], [0, -0.51, 0.06]), torso(24, 8, -10), arms(-28, 44, -126), legs(-98, 108, 9, -24)),
-    { camera: 'quarter', duration: 5, anchor: 'back' },
+    { camera: 'quarter', duration: 5, anchor: 'back', start: 'top' },
   ),
   squat_goblet: cycle(
     join(STAND, torso(0, 0), arms(-70, -6, -120), legs(0, 0, 6)),
     join(bodyRot([0, 0, 0], [0, -0.51, 0.05]), torso(20, 6, -8), arms(-70, -6, -118), legs(-100, 110, 10, -24)),
-    { camera: 'quarter', duration: 5 },
+    { camera: 'quarter', duration: 5, start: 'top' },
   ),
   leg_press: cycle(
     join(bodyRot([-68, 0, 0], [0, -0.3, 0.02]), torso(4), arms(-18, 20, -44), legs(-16, 10, 8, -8)),
     join(bodyRot([-68, 0, 0], [0, -0.3, 0.02]), torso(4), arms(-18, 20, -44), legs(-98, 112, 8, -8)),
-    { camera: 'side', surface: 'bench', duration: 4.6 },
+    { camera: 'side', surface: 'bench', duration: 4.6, start: 'top' },
   ),
   leg_extension: cycle(
     join(SEATED_LOWER, torso(-4, -2), arms(8, -8, -24), legs(-86, 8, 4, 12)),
@@ -394,26 +406,26 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   bulgarian: cycle(
     join(STAND, torso(4, 0), arms(0, -12, -90), legs(0, 0, 4)),
     join(bodyRot([0, 0, 0], [0, -0.3, 0.08]), torso(12, 4), arms(0, -12, -90), { thighL: [-92, 0, 4], shinL: [102, 0, 0], thighR: [28, 0, -4], shinR: [88, 0, 0], footR: [30, 0, 0] }),
-    { camera: 'quarter', duration: 5, surface: 'floor' },
+    { camera: 'quarter', duration: 5, surface: 'floor', start: 'top' },
   ),
   lunge: cycle(
     join(STAND, torso(2, 0), arms(0, -12, -10), legs(0, 0, 4)),
     join(bodyRot([0, 0, 0], [0, -0.3, 0.02]), torso(8, 2), arms(0, -12, -10), { thighL: [-86, 0, 4], shinL: [96, 0, 0], thighR: [16, 0, -4], shinR: [72, 0, 0], footR: [34, 0, 0] }),
-    { camera: 'quarter', duration: 5, surface: 'floor' },
+    { camera: 'quarter', duration: 5, surface: 'floor', start: 'top' },
   ),
   step_up: cycle(
     join(bodyRot([0, 0, 0], [0, -0.02, 0]), torso(4, 0), arms(0, -12, -10), { thighL: [-72, 0, 4], shinL: [84, 0, 0], thighR: [-4, 0, -4], shinR: [6, 0, 0] }),
-    join(bodyRot([0, 0, 0], [0, -0.26, 0.02]), torso(14, 4), arms(0, -12, -10), { thighL: [-96, 0, 4], shinL: [110, 0, 0], thighR: [12, 0, -4], shinR: [18, 0, 0] }),
+    join(bodyRot([0, 0, 0], [0, -0.14, 0.02]), torso(14, 4), arms(0, -12, -10), { thighL: [-96, 0, 4], shinL: [110, 0, 0], thighR: [12, 0, -4], shinR: [18, 0, 0] }),
     { camera: 'quarter', duration: 5, surface: 'floor' },
   ),
   rdl: cycle(
     join(STAND, torso(4, 0), arms(-4, -8, -6), legs(0, 0, 5)),
     join(bodyRot([52, 0, 0], [0, -0.2, -0.1]), torso(8, 6), arms(-66, -8, -6), legs(-92, 50, 6, -20)),
-    { camera: 'side', duration: 5, surface: 'floor' },
+    { camera: 'side', duration: 5, surface: 'floor', start: 'top' },
   ),
   leg_curl_seated: cycle(
-    join(SEATED_LOWER, torso(-2, 0), arms(10, -8, -36), legs(-86, 10, 4, 10)),
     join(SEATED_LOWER, torso(-2, 0), arms(10, -8, -36), legs(-86, 118, 4, 10)),
+    join(SEATED_LOWER, torso(-2, 0), arms(10, -8, -36), legs(-86, 10, 4, 10)),
     { camera: 'side', duration: 4.2 },
   ),
   leg_curl_lying: cycle(
@@ -429,12 +441,12 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   nordic: cycle(
     join(KNEEL, torso(6, 2), arms(-10, -8, -22), legs(0, 92, 4, 36)),
     join(bodyRot([0, 0, 0], [0, -0.42, 0.14]), torso(44, 10), arms(-30, 10, -34), legs(-34, 92, 4, 36)),
-    { camera: 'side', surface: 'floor', duration: 5 },
+    { camera: 'side', surface: 'floor', duration: 5, start: 'top' },
   ),
   glute_ham_raise: cycle(
     join(bodyRot([70, 0, 0], [0, -0.26, 0]), torso(-12, -8, -8), arms(-24, 28, -100), legs(-4, 8, 4, 28)),
     join(bodyRot([70, 0, 0], [0, -0.26, 0]), torso(36, 14, 8), arms(-24, 28, -100), legs(-30, 62, 4, 28)),
-    { camera: 'side', surface: 'bench', duration: 5 },
+    { camera: 'side', surface: 'bench', duration: 5, start: 'top' },
   ),
   hip_thrust: cycle(
     join(bodyRot([-90, 0, 0], [0, -0.28, 0.06]), torso(-10, -6, 0), arms(0, 10, -12, { hand: 20 }), legs(-44, 82, 8, 0)),
@@ -493,7 +505,7 @@ export const EXERCISE_MOTIONS: Record<Pattern, MotionSpec> = {
   kettlebell_swing: cycle(
     join(bodyRot([0, 0, 0], [0, 0, 0]), torso(8, 0, 0), arms(-78, -8, -8), legs(-8, 12, 6)),
     join(bodyRot([0, 0, 0], [0, -0.07, -0.03]), torso(48, 8, -14), arms(-46, -8, -8), legs(-56, 44, 7)),
-    { camera: 'side', duration: 3.6, surface: 'floor' },
+    { camera: 'side', duration: 3.6, surface: 'floor', start: 'top' },
   ),
   burpee: custom(
     [
@@ -544,7 +556,7 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   close_grip_bench: cycle(
     join(SUPINE, arms(-88, -16, -8), legs(20, 30, 8, 0), torso(0, 2)),
     join(SUPINE, arms(-30, -16, -98), legs(20, 30, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   incline_db_fly: cycle(
     join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-78, -8, -18), legs(-5, 65, 8, 0), torso(0, 2)),
@@ -557,34 +569,34 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
     { camera: 'quarter', duration: 4.6 },
   ),
   low_to_high_fly: cycle(
-    join(STAND, torso(8, 2), arms(-128, 34, -18), legs(-6, 8, 5)),
-    join(STAND, torso(6, 0), arms(20, 10, -20), legs(-6, 8, 5)),
+    join(STAND, torso(8, 2), arms(-118, -20, -22), legs(-6, 8, 5)),
+    join(STAND, torso(6, 0), arms(4, 26, -18), legs(-6, 8, 5)),
     { camera: 'quarter', duration: 4.6 },
   ),
   high_to_low_fly: cycle(
-    join(STAND, torso(8, 2), arms(18, 8, -16), legs(-6, 8, 5)),
-    join(STAND, torso(4, 0), arms(-140, 30, -16), legs(-6, 8, 5)),
+    join(STAND, torso(8, 2), arms(-26, -16, -22), legs(-6, 8, 5)),
+    join(STAND, torso(4, 0), arms(-136, 44, -16), legs(-6, 8, 5)),
     { camera: 'quarter', duration: 4.6 },
   ),
   incline_pushup: cycle(
     join(bodyRot([52, 0, 0], [0, -0.41, 0.05]), arms(-62, 8, -6), legs(0, 0, 4, -44), torso(0, -2, -4)),
     join(bodyRot([60, 0, 0], [0, -0.47, 0.05]), arms(-12, 10, -98), legs(0, 0, 4, -52), torso(0, -2, -4)),
-    { camera: 'quarter', surface: 'floor', duration: 4.4 },
+    { camera: 'quarter', surface: 'floor', duration: 4.4, start: 'top' },
   ),
   decline_pushup: cycle(
     join(bodyRot([75, 0, 0], [0, -0.62, 0]), arms(-66, 6, -4), legs(25, 0, 4, -40), torso(0, -2, -6)),
     join(bodyRot([80, 0, 0], [0, -0.66, 0]), arms(-36, 8, -86), legs(20, 0, 4, -44), torso(0, -4, -6)),
-    { camera: 'quarter', surface: 'floor', duration: 4.4 },
+    { camera: 'quarter', surface: 'floor', duration: 4.4, start: 'top' },
   ),
   diamond_pushup: cycle(
     join(PRONE_FLOOR, arms(-61, -12, -8), PLANK_LEGS, torso(0, 0, -4)),
     join(PRONE_LOW, arms(-36, -14, -88), PUSHUP_LOW_LEGS, torso(0, -4, -4)),
-    { camera: 'quarter', surface: 'floor', duration: 4.4 },
+    { camera: 'quarter', surface: 'floor', duration: 4.4, start: 'top' },
   ),
   triceps_dip: cycle(
     join(bodyRot([0, 0, 0], [0, 0.26, 0]), torso(-2, 0), arms(2, -8, -6), legs(-10, 24, 4, 8)),
     join(bodyRot([0, 0, 0], [0, 0.1, 0]), torso(0, 2), arms(8, -8, -96), legs(-10, 24, 4, 8)),
-    { camera: 'quarter', duration: 4.2 },
+    { camera: 'quarter', duration: 4.2, start: 'top' },
   ),
 
   // ---------------- back ----------------
@@ -679,8 +691,8 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
     { camera: 'quarter', surface: 'bench', duration: 4.4 },
   ),
   high_cable_curl: cycle(
-    join(STAND, torso(0, 0), arms(-88, -6, -128), legs(0, 0, 4)),
-    join(STAND, torso(0, 0), arms(-88, -6, -8), legs(0, 0, 4)),
+    join(STAND, torso(0, 0), { upperArmL: [0, 0, -8], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-124, 0, 16], forearmR: [-122, 0, 0], handR: [0, 0, 0] }, legs(0, 0, 4)),
+    join(STAND, torso(0, 0), { upperArmL: [0, 0, -8], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-116, 0, 16], forearmR: [-8, 0, 0], handR: [0, 0, 0] }, legs(0, 0, 4)),
     { camera: 'quarter', duration: 4.2 },
   ),
   reverse_curl: cycle(
@@ -691,7 +703,7 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   machine_triceps_ext: cycle(
     join(SEATED_LOWER, torso(0, -2), arms(-170, 8, -8), legs(-85, 90, 6, 0)),
     join(SEATED_LOWER, torso(0, -2), arms(-150, 8, -122), legs(-85, 90, 6, 0)),
-    { camera: 'quarter', duration: 4.2 },
+    { camera: 'quarter', duration: 4.2, start: 'top' },
   ),
   wrist_roller: cycle(
     join(STAND, torso(4, 2), arms(-78, -6, -12, { hand: 30 }), legs(0, 0, 4)),
@@ -713,8 +725,8 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   bird_dog: custom(
     [
       [0, QUAD, 0.3],
-      [0.25, BIRD_L, 0.6],
-      [0.5, QUAD, 0.3],
+      [0.25, QUAD, 0.3],
+      [0.5, BIRD_L, 0.6],
       [0.75, BIRD_R, 0.6],
       [1, QUAD, 0.3],
     ],
@@ -740,32 +752,32 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   front_squat: cycle(
     join(STAND, torso(0, 0), arms(-46, 6, -132), legs(0, 0, 6)),
     join(bodyRot([0, 0, 0], [0, -0.51, 0.06]), torso(16, 6, -6), arms(-46, 6, -132), legs(-98, 108, 9, -24)),
-    { camera: 'quarter', duration: 5, anchor: 'hands' },
+    { camera: 'quarter', duration: 5, anchor: 'hands', start: 'top' },
   ),
   bodyweight_squat: cycle(
     join(STAND, torso(0, 0), arms(-86, 6, -10), legs(0, 0, 6)),
     join(bodyRot([0, 0, 0], [0, -0.51, 0.05]), torso(18, 6, -8), arms(-86, 6, -10), legs(-98, 108, 9, -24)),
-    { camera: 'quarter', duration: 5 },
+    { camera: 'quarter', duration: 5, start: 'top' },
   ),
   hack_squat: cycle(
     join(bodyRot([0, 0, 0], [0, -0.18, 0]), torso(0, 0), arms(-30, 10, -100), legs(-52, 66, 8, -6)),
     join(bodyRot([0, 0, 0], [0, -0.56, 0]), torso(0, 0), arms(-30, 10, -100), legs(-96, 110, 8, -10)),
-    { camera: 'side', duration: 4.6 },
+    { camera: 'side', duration: 4.6, start: 'top' },
   ),
   single_leg_rdl: cycle(
     join(STAND, torso(4, 0), arms(-4, -8, -6), { thighL: [0, 0, 3], shinL: [4, 0, 0], thighR: [0, 0, -3], shinR: [4, 0, 0] }),
     join(bodyRot([48, 0, 0], [0, -0.1, -0.05]), torso(10, 6), arms(-64, -8, -6), { thighL: [-56, 0, 4], shinL: [14, 0, 0], footL: [-16, 0, 0], thighR: [27, 0, -4], shinR: [6, 0, 0], footR: [30, 0, 0] }),
-    { camera: 'side', duration: 5, surface: 'floor' },
+    { camera: 'side', duration: 5, surface: 'floor', start: 'top' },
   ),
   good_morning: cycle(
     join(STAND, torso(2, 0), arms(-58, 44, -126), legs(0, 0, 5)),
     join(bodyRot([50, 0, 0], [0, -0.18, -0.08]), torso(8, 6), arms(-58, 44, -126), legs(-90, 48, 6, -18)),
-    { camera: 'side', duration: 5, surface: 'floor', anchor: 'back' },
+    { camera: 'side', duration: 5, surface: 'floor', anchor: 'back', start: 'top' },
   ),
   glute_ham_raise: cycle(
     join(KNEEL, legs(0, 96, 4, 36), torso(0, 0), arms(-24, 8, -118)),
     join(bodyRot([80, 0, 0], [0, -0.78, 0]), legs(0, 4, 6, 30), torso(0, 0), arms(-24, 8, -118)),
-    { camera: 'side', surface: 'floor', duration: 5 },
+    { camera: 'side', surface: 'floor', duration: 5, start: 'top' },
   ),
   single_leg_glute_bridge: cycle(
     join(bodyRot([-90, 0, 0], [0, -0.72, 0]), torso(-6, -4, 0), arms(0, 16, -10), { thighL: [-30, 0, 8], shinL: [105, 0, 0], footL: [0, 0, 0], thighR: [-45, 0, -8], shinR: [8, 0, 0], footR: [20, 0, 0] }),
@@ -787,12 +799,12 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   db_bench_press: cycle(
     join(SUPINE, arms(-86, -10, -14), legs(20, 30, 8, 0), torso(0, 2)),
     join(SUPINE, arms(-32, -10, -98), legs(20, 30, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   incline_db_press: cycle(
     join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-76, -10, -14), legs(-5, 65, 8, 0), torso(0, 2)),
     join(bodyRot([-64, 0, 0], [0, -0.3, 0.02]), arms(-26, -10, -98), legs(-5, 65, 8, 0), torso(0, 2)),
-    { camera: 'quarter', surface: 'bench', duration: 5 },
+    { camera: 'quarter', surface: 'bench', duration: 5, start: 'top' },
   ),
   tbar_row: cycle(
     join(bodyRot([58, 0, 0], [0, -0.15, -0.06]), torso(6, 4), arms(-52, -16, -110), legs(-72, 36, 10, -14)),
@@ -807,22 +819,22 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
   smith_squat: cycle(
     join(STAND, torso(2, 0), arms(-58, 44, -126), legs(0, 0, 8)),
     join(bodyRot([0, 0, 0], [0, -0.46, 0.1]), torso(12, 4, -6), arms(-58, 44, -126), legs(-92, 100, 10, -20)),
-    { camera: 'quarter', duration: 5, anchor: 'back' },
+    { camera: 'quarter', duration: 5, anchor: 'back', start: 'top' },
   ),
   reverse_lunge: cycle(
     join(STAND, torso(2, 0), arms(0, -12, -10), legs(0, 0, 4)),
     join(bodyRot([0, 0, 0], [0, -0.42, 0]), torso(4, 2), arms(0, -12, -10), { thighL: [-86, 0, 4], shinL: [96, 0, 0], thighR: [12, 0, -4], shinR: [80, 0, 0], footR: [34, 0, 0] }),
-    { camera: 'side', duration: 5, surface: 'floor' },
+    { camera: 'side', duration: 5, surface: 'floor', start: 'top' },
   ),
   walking_lunge: cycle(
     join(STAND, torso(6, 0), arms(0, -12, -10), legs(0, 0, 4)),
     join(bodyRot([0, 0, 0], [0, -0.42, 0.02]), torso(12, 2), arms(0, -12, -10), { thighL: [-86, 0, 4], shinL: [96, 0, 0], thighR: [16, 0, -4], shinR: [72, 0, 0], footR: [34, 0, 0] }),
-    { camera: 'quarter', duration: 5, surface: 'floor' },
+    { camera: 'quarter', duration: 5, surface: 'floor', start: 'top' },
   ),
   split_squat: cycle(
     join(STAND, torso(2, 0), arms(0, -12, -92), legs(0, 0, 4)),
     join(bodyRot([0, 0, 0], [0, -0.42, 0.06]), torso(10, 3), arms(0, -12, -92), { thighL: [-88, 0, 4], shinL: [96, 0, 0], thighR: [18, 0, -4], shinR: [68, 0, 0], footR: [32, 0, 0] }),
-    { camera: 'quarter', duration: 5, surface: 'floor' },
+    { camera: 'quarter', duration: 5, surface: 'floor', start: 'top' },
   ),
   rope_pushdown: cycle(
     join(STAND, torso(8, 3), arms(0, -18, -6), legs(0, 0, 4)),
@@ -850,8 +862,8 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
     { camera: 'front', surface: 'floor', duration: 4.2 },
   ),
   cable_hip_adduction: cycle(
-    join(STAND, torso(2, 4, 0, 0, 4), arms(-14, 30, -88), { thighL: [-4, 0, 26], shinL: [6, 0, 0], footL: [0, 0, 0], thighR: [0, 0, -2], shinR: [4, 0, 0], footR: [0, 0, 0] }),
     join(STAND, torso(2, 4, 0, 0, 4), arms(-14, 30, -88), { thighL: [-4, 0, -4], shinL: [6, 0, 0], footL: [0, 0, 0], thighR: [0, 0, -2], shinR: [4, 0, 0], footR: [0, 0, 0] }),
+    join(STAND, torso(2, 4, 0, 0, 4), arms(-14, 30, -88), { thighL: [-4, 0, 26], shinL: [6, 0, 0], footL: [0, 0, 0], thighR: [0, 0, -2], shinR: [4, 0, 0], footR: [0, 0, 0] }),
     { camera: 'front', duration: 4 },
   ),
   single_leg_calf_raise: cycle(
@@ -868,6 +880,30 @@ export const EXERCISE_MOTION_OVERRIDES: Record<string, MotionSpec> = {
       [1, join(bodyRot([0, 0, 0], [0, -0.01, 0]), torso(2, 0, 0, 0, 5), { upperArmL: [0, 0, -8], forearmL: [-6, 0, 0], upperArmR: [0, 0, 16], forearmR: [-22, 0, 0], handL: [0, 0, 0], handR: [0, 0, 0] }, { thighL: [-20, 0, 3], shinL: [14, 0, 0], thighR: [14, 0, -3], shinR: [6, 0, 0], footL: [0, 0, 0], footR: [10, 0, 0] }), 0.4],
     ],
     { camera: 'quarter', duration: 3.2 },
+  ),
+  cross_body_hammer: custom(
+    [
+      [0, join(STAND, torso(0, 0), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-4, -78, 10], forearmR: [-6, 0, 0], handR: [0, 0, 0] }), 0.15],
+      [0.5, join(STAND, torso(2, 2, 0, 4), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-10, -78, 34], forearmR: [-124, 0, 0], handR: [0, 0, 0] }), 1],
+      [0.75, join(STAND, torso(2, 2, 0, 4), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-10, -78, 34], forearmR: [-124, 0, 0], handR: [0, 0, 0] }), 0.8],
+      [1, join(STAND, torso(0, 0), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [-4, -78, 10], forearmR: [-6, 0, 0], handR: [0, 0, 0] }), 0.15],
+    ],
+    { camera: 'front', duration: 4.4 },
+  ),
+  cable_lateral_raise: cycle(
+    join(STAND, torso(0, 0, 0, 0, -4), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [0, 0, -82], forearmR: [-10, 0, 0], handR: [0, 0, 0] }),
+    join(STAND, torso(0, 0), { upperArmL: [0, 0, -10], forearmL: [-8, 0, 0], handL: [0, 0, 0], upperArmR: [0, 0, 10], forearmR: [-8, 0, 0], handR: [0, 0, 0] }),
+    { camera: 'front', duration: 4.2 },
+  ),
+  machine_lateral_raise: cycle(
+    join(SEATED_LOWER, torso(0, 0), arms(0, 80, -12), legs(-85, 90, 6, 0)),
+    join(SEATED_LOWER, torso(0, 0), arms(0, 10, -10), legs(-85, 90, 6, 0)),
+    { camera: 'front', duration: 4.2 },
+  ),
+  clamshell: cycle(
+    join(bodyRot([0, 0, -90], [0, -0.76, 0]), torso(0, 0, 0, 0, -2), arms(-56, -36, -68), { thighL: [-52, 0, 0], shinL: [96, 0, 0], footL: [0, 0, 0], thighR: [-52, 0, -34], shinR: [96, 0, 0], footR: [0, 0, 0] }),
+    join(bodyRot([0, 0, -90], [0, -0.76, 0]), torso(0, 0, 0, 0, -2), arms(-56, -36, -68), { thighL: [-52, 0, 0], shinL: [96, 0, 0], footL: [0, 0, 0], thighR: [-52, 0, -4], shinR: [96, 0, 0], footR: [0, 0, 0] }),
+    { camera: 'front', surface: 'floor', duration: 4 },
   ),
 };
 
