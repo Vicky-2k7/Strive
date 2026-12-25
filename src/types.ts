@@ -1,14 +1,16 @@
+// ---------------------------------------------------------------------------
+// Anatomy and exercise reference data types
+// ---------------------------------------------------------------------------
 export type Region =
   | 'head-neck' | 'chest' | 'back' | 'shoulders' | 'upper-arms'
   | 'forearms' | 'core' | 'hips-glutes' | 'quadriceps' | 'hamstrings' | 'lower-legs';
 
 export type Layer = 'superficial' | 'deep';
-
 export type Shape = 'ellipsoid' | 'capsule' | 'box';
 
 export interface MusclePart {
   shape: Shape;
-  pos: [number, number, number]; // x is mirrored for bilateral parts
+  pos: [number, number, number];
   scale: [number, number, number];
   rot?: [number, number, number];
   side?: 'left' | 'right' | 'both';
@@ -41,7 +43,7 @@ export type Equipment =
   | 'dumbbell' | 'barbell' | 'ez-bar' | 'plates' | 'bench' | 'cable' | 'machine'
   | 'smith' | 'band' | 'pullup-bar' | 'kettlebell' | 'leg-press' | 'bodyweight' | 'treadmill' | 'bike';
 
-export type Difficulty = 1 | 2 | 3; // beginner, intermediate, advanced
+export type Difficulty = 1 | 2 | 3;
 
 export type Pattern =
   | 'press_flat' | 'press_incline' | 'press_decline' | 'press_oh' | 'press_machine' | 'fly' | 'cable_fly'
@@ -84,6 +86,9 @@ export interface Exercise {
   phases: string[];
 }
 
+// ---------------------------------------------------------------------------
+// User profile and settings
+// ---------------------------------------------------------------------------
 export type Experience = 'never' | 'under6m' | '6to12m' | '1to2y' | '2to5y' | '5plus';
 
 export interface Limitation {
@@ -94,28 +99,47 @@ export interface Limitation {
 
 export interface Profile {
   name: string;
-  age?: number;
-  gender?: 'male' | 'female' | 'other';
+  age?: number | null;
+  gender?: 'male' | 'female' | 'other' | null;
   anatomyModel: 'male' | 'female';
-  heightCm?: number;
-  weightKg?: number;
+  heightCm?: number | null;
+  weightKg?: number | null;
+  targetWeightKg?: number | null;
   units: 'metric' | 'imperial';
   experience: Experience;
   primaryGoal: string;
   secondaryGoals: string[];
-  environment: 'commercial-gym' | 'home-gym' | 'home-nothing' | 'outdoor' | 'mixed';
+  environment: string;
   equipment: Equipment[];
   daysPerWeek: number;
   sessionMinutes: number;
-  preferredTime: 'morning' | 'afternoon' | 'evening' | 'night';
-  cardioPreference: string;
+  preferredDays: number[];
+  preferredTime: string;
   limitations: string[];
-  skipFrequency: 'rarely' | 'sometimes' | 'often';
-  skipCauses: string[];
-  motivationStyle: 'calm' | 'firm' | 'intense';
-  preferredSplit: string;
+  dietPreference: string;
+  foodRestrictions: string[];
+  nutritionBudgetInr?: number | null;
+  cookingEquipment: string;
+  hostelMeals: boolean;
+  gymPreference: string;
+  onboarded?: boolean;
 }
 
+export interface PrivacySettings {
+  shareActivity: boolean;
+  profileVisible: boolean;
+  shareWeight: false;
+  sharePhotos: false;
+}
+
+export interface UserSettings {
+  theme: 'dark' | 'light';
+  privacy: PrivacySettings;
+}
+
+// ---------------------------------------------------------------------------
+// Plan, workout and tracking records
+// ---------------------------------------------------------------------------
 export interface ProgramExercise {
   exerciseId: string;
   sets: number;
@@ -138,114 +162,85 @@ export interface Program {
   goal: string;
   days: ProgramDay[];
   createdAt: string;
-  restDays: number[];
+  /** Weekday indices (0 = Monday ... 6 = Sunday) that hold training days, in order. */
+  schedule: number[];
+  restDays?: number[];
+  updatedAt?: string;
 }
 
 export interface SetLog {
+  id: string;
+  setIndex: number;
   weightKg: number;
   reps: number;
+  rpe?: number | null;
   done: boolean;
 }
 
-export interface SessionExercise {
+export type ExerciseStatus = 'completed' | 'partial' | 'skipped' | 'replaced' | 'pending';
+
+export interface SessionExerciseDoc {
+  id: string;
   exerciseId: string;
-  sets: SetLog[];
-  skipped?: boolean;
+  position: number;
+  status: ExerciseStatus;
+  skipReason?: string;
+  replacedFrom?: string;
   note?: string;
+  sets: SetLog[];
 }
 
-export interface WorkoutSession {
+export interface SessionDoc {
   id: string;
   programDayId?: string;
   name: string;
   startedAt: string;
   finishedAt?: string;
-  exercises: SessionExercise[];
+  durationMin?: number;
   notes?: string;
-  rpe?: number;
+  sessionRpe?: number;
+  status: 'completed' | 'partial' | 'abandoned';
+  exercises: SessionExerciseDoc[];
 }
 
-export interface ActiveSession extends WorkoutSession {
-  restEndsAt?: number;
-  restSec?: number;
-}
+export interface BodyWeightLog { id: string; date: string; weightKg: number; note?: string }
+export interface Measurement { id: string; date: string; chest?: number; waist?: number; hips?: number; arm?: number; thigh?: number; calf?: number; shoulders?: number; notes?: string }
+export interface PhotoMeta { id: string; date: string; label?: string; mime: string }
+export interface NutritionLog { id: string; date: string; meal: string; foodId?: string; name: string; qty: number; calories: number; proteinG: number; carbsG: number; fatG: number; costInr?: number }
+export interface RecoveryLog { id: string; date: string; sleepHours?: number; sleepQuality?: number; soreness?: number; fatigue?: number; notes?: string }
 
-export interface CardioSession {
+export interface AppUser { id: string; email: string | null; username: string; name: string; isGuest: boolean; createdAt?: string }
+export interface PersonLite { id: string; username: string; name: string }
+export interface ActivityItem { id: string; userId: string; username: string; name: string; type: string; text: string; createdAt: string }
+export interface Challenge {
   id: string;
-  type: 'treadmill-walk' | 'treadmill-jog' | 'treadmill-run' | 'incline-walk' | 'cycling' | 'outdoor-walk' | 'outdoor-run';
-  minutes: number;
-  distanceKm?: number;
-  speed?: number;
-  incline?: number;
-  resistance?: number;
-  effort?: number;
-  heartRate?: number;
-  notes?: string;
-  date: string;
-}
-
-export interface Measurement {
-  id: string;
-  date: string;
-  weightKg?: number;
-  chest?: number;
-  waist?: number;
-  hips?: number;
-  arm?: number;
-  thigh?: number;
-  calf?: number;
-}
-
-export interface CheckIn {
-  date: string;
-  trainingToday: boolean;
-  energy: number;
-  motivation: number;
-  timeAvailable: boolean;
-  discomfort: boolean;
-  modifyWorkout: boolean;
-}
-
-export interface SkipEvent {
-  id: string;
-  date: string;
-  reason: string;
-}
-
-export interface CustomWorkout {
-  id: string;
+  ownerId: string;
   name: string;
-  exercises: { exerciseId: string; sets: number; reps: string; restSec?: number }[];
+  type: 'consistency' | 'workouts' | 'strength_pct' | 'muscle_coverage' | 'routine';
+  description?: string;
+  startDate: string;
+  endDate: string;
+  rules: { targetWorkouts?: number; routine?: string[]; description?: string };
+  isPrivate: boolean;
+  createdAt?: string;
+  participants: string[];
 }
+export interface ChallengeRankRow { userId: string; username: string; name: string; isMe: boolean; score: number; workouts: number; consistencyPct: number; improvementPct: number; coveragePct: number }
+export interface NotificationItem { id: string; type: string; title: string; body: string; readAt?: string | null; createdAt: string }
+export interface Entitlement { plan: 'free' | 'pro'; active: boolean; source?: string | null; currentPeriodEnd?: string | null }
+export interface Pricing { currency: string; monthlyInr: number; yearlyInr: number; note: string }
+export interface LeaderRow { id: string; username: string; name: string; isMe: boolean; score: number; workouts: number; expected: number; consistencyPct: number; improvementPct: number; coveragePct: number }
 
-export interface Account {
-  email: string;
-  name: string;
-  passHash: string;
-  salt: string;
-}
-
-export interface AppState {
-  version: number;
-  user: { name: string; email?: string; kind: 'guest' | 'account' } | null;
-  profile: Profile | null;
-  onboardStep: number;
-  onboardDone: boolean;
-  program: Program | null;
-  activeSession: ActiveSession | null;
-  history: WorkoutSession[];
-  cardio: CardioSession[];
-  measurements: Measurement[];
-  checkins: CheckIn[];
-  skips: SkipEvent[];
-  customWorkouts: CustomWorkout[];
-  savedExercises: string[];
-  accounts: Account[];
-  selectedDayId: string | null;
-  settings: {
-    depth: 'beginner' | 'advanced';
-    reminderTime: string | null;
-    quietHours: boolean;
-    pro: boolean;
-  };
+export interface MealPlanResult {
+  days: number;
+  dailyBudgetInr: number;
+  monthlyBudgetInr: number;
+  targets: { calories: number; proteinG: number; carbsG: number; fatG: number };
+  coverage: { proteinG: number; calories: number };
+  shortfall: { proteinGapG: number; note: string } | null;
+  items: { id: string; name: string; unit: string; qtyPerDay: number; proteinG: number; calories: number; costPerDay: number; monthlyCost: number; veg: boolean }[];
+  monthlyCost: number;
+  withinBudget: boolean;
+  mealIdeas: string[];
+  note: string;
 }

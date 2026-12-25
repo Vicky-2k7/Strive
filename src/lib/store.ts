@@ -1,211 +1,362 @@
 import { useSyncExternalStore } from 'react';
-import type { AppState, Profile } from '../types';
+import type {
+  ActivityItem, AppUser, BodyWeightLog, Challenge, ChallengeRankRow, Entitlement, LeaderRow, MealPlanResult, Measurement, NotificationItem, NutritionLog,
+  PersonLite, PhotoMeta, Pricing, Profile, Program, RecoveryLog, SessionDoc, UserSettings,
+} from '../types';
 
-const KEY = 'strive-state-v1';
+export type { AppUser } from '../types';
 
-export const ALL_EQUIPMENT = [
-  'bodyweight', 'dumbbell', 'barbell', 'ez-bar', 'plates', 'bench', 'cable', 'machine', 'smith', 'leg-press', 'band', 'pullup-bar', 'kettlebell',
-] as const;
-
-export function guestProfile(name = 'Guest'): Profile {
-  return {
-    name,
-    age: undefined,
-    gender: undefined,
-    anatomyModel: 'male',
-    heightCm: undefined,
-    weightKg: undefined,
-    units: 'metric',
-    experience: 'never',
-    primaryGoal: 'muscle-gain',
-    secondaryGoals: [],
-    environment: 'commercial-gym',
-    equipment: [...ALL_EQUIPMENT],
-    daysPerWeek: 6,
-    sessionMinutes: 45,
-    preferredTime: 'evening',
-    cardioPreference: 'walking',
-    limitations: [],
-    skipFrequency: 'sometimes',
-    skipCauses: [],
-    motivationStyle: 'firm',
-    preferredSplit: 'auto',
-  };
+export interface AppState {
+  phase: 'loading' | 'auth' | 'app';
+  user: AppUser | null;
+  profile: Profile | null;
+  settings: UserSettings;
+  program: Program | null;
+  plans: Program[];
+  sessions: SessionDoc[];
+  weights: BodyWeightLog[];
+  measurements: Measurement[];
+  photos: PhotoMeta[];
+  nutrition: NutritionLog[];
+  recovery: RecoveryLog[];
+  friends: PersonLite[];
+  incoming: PersonLite[];
+  outgoing: PersonLite[];
+  blocked: PersonLite[];
+  activity: ActivityItem[];
+  challenges: Challenge[];
+  notifications: NotificationItem[];
+  entitlement: Entitlement;
+  pricing: Pricing;
+  invite: { code: string } | null;
+  offlineCount: number;
+  syncing: boolean;
+  toast: string | null;
+  error: string | null;
+  lastNewPRs: { exerciseId: string; kind: string; value: number; weightKg?: number; reps?: number | null }[];
 }
 
-export function emptyProfile(): Profile {
-  return {
-    ...guestProfile(''),
-    daysPerWeek: 3,
-    equipment: ['bodyweight'],
-    environment: 'commercial-gym',
-    preferredSplit: 'auto',
-  };
-}
+const CACHE_KEY = 'strive-cache-v2';
+const QUEUE_KEY = 'strive-queue-v2';
+const LEGACY_KEY = 'strive-state-v1';
 
-function defaultState(): AppState {
-  return {
-    version: 1,
-    user: null,
-    profile: null,
-    onboardStep: 0,
-    onboardDone: false,
-    program: null,
-    activeSession: null,
-    history: [],
-    cardio: [],
-    measurements: [],
-    checkins: [],
-    skips: [],
-    customWorkouts: [],
-    savedExercises: [],
-    accounts: [],
-    selectedDayId: null,
-    settings: { depth: 'beginner', reminderTime: null, quietHours: true, pro: false },
-  };
-}
+const defaultSettings: UserSettings = { theme: 'dark', privacy: { shareActivity: true, profileVisible: true, shareWeight: false, sharePhotos: false } };
+const defaultPricing: Pricing = { currency: 'INR', monthlyInr: 149, yearlyInr: 999, note: '' };
 
-function load(): AppState {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return { ...defaultState(), ...parsed, settings: { ...defaultState().settings, ...(parsed.settings ?? {}) } };
-  } catch {
-    return defaultState();
-  }
-}
-
-let state: AppState = load();
+let state: AppState = {
+  phase: 'loading', user: null, profile: null, settings: defaultSettings, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [],
+  nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [],
+  entitlement: { plan: 'free', active: true }, pricing: defaultPricing, invite: null, offlineCount: 0, syncing: false, toast: null, error: null, lastNewPRs: [],
+};
 const listeners = new Set<() => void>();
+function emit() { listeners.forEach((l) => l()); }
+function set(patch: Partial<AppState>) { state = { ...state, ...patch }; if (state.phase === 'app' && state.user) cacheState(); emit(); }
+function subscribe(cb: () => void) { listeners.add(cb); return () => { listeners.delete(cb); }; }
+export function getState(): AppState { return state; }
+export function useApp(): AppState { return useSyncExternalStore(subscribe, getState, getState); }
 
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  } catch {
-    // storage may be full or blocked; keep the in-memory state
+export function toast(message: string) {
+  set({ toast: message });
+  window.setTimeout(() => { if (getState().toast === message) set({ toast: null }); }, 3200);
+}
+
+export class ApiError extends Error {
+  status: number; code?: string; body: Record<string, unknown>;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
+    super(message); this.status = status; this.body = body; this.code = body.code as string | undefined;
   }
 }
 
-export function getState(): AppState {
-  return state;
+export async function api<T = Record<string, unknown>>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method, credentials: 'same-origin',
+      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'You are offline. Your changes are saved on this device and will sync when the connection returns.', { code: 'offline' });
+  }
+  let data: Record<string, unknown> = {};
+  try { data = await res.json(); } catch { /* empty */ }
+  if (!res.ok) throw new ApiError(res.status, String(data.error ?? `Request failed (${res.status}).`), data);
+  return data as T;
 }
 
-export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
-  const p = typeof patch === 'function' ? patch(state) : patch;
-  state = { ...state, ...p };
-  save();
-  listeners.forEach((l) => l());
+function cacheState() {
+  try {
+    const { user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, invite } = state;
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, invite }));
+  } catch { /* storage full or blocked */ }
 }
-
-export function resetAll() {
-  state = defaultState();
-  save();
-  listeners.forEach((l) => l());
+function readCache(): Partial<AppState> | null {
+  try { const raw = localStorage.getItem(CACHE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
 }
-
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
+function readQueue(): SessionDoc[] {
+  try { const raw = localStorage.getItem(QUEUE_KEY); const list = raw ? JSON.parse(raw) : []; return Array.isArray(list) ? list : []; } catch { return []; }
 }
-
-export function useApp(): AppState {
-  return useSyncExternalStore(subscribe, getState, getState);
+function writeQueue(list: SessionDoc[]) {
+  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(list)); } catch { /* ignore */ }
+  set({ offlineCount: list.length });
 }
 
 // ---------------------------------------------------------------------------
-// Local account handling.
-// NOTE: accounts are stored only in this browser (localStorage). This is not a
-// cloud backend. Passwords are salted and hashed with SHA-256 before storage.
+// Bootstrap and offline sync
 // ---------------------------------------------------------------------------
-function toHex(buf: ArrayBuffer) {
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+export async function refreshBootstrap() {
+  const data = await api<Record<string, unknown>>('/api/bootstrap');
+  applyBootstrap(data);
 }
 
-export async function hashPassword(password: string, salt: string): Promise<string> {
-  const data = new TextEncoder().encode(`${salt}:${password}`);
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', data);
-    return toHex(digest);
-  } catch {
-    // crypto.subtle is unavailable in some non-secure contexts; use the fallback below.
-  }
-  // Fallback for non-secure contexts: simple FNV-style hash (still not plaintext).
-  let h = 2166136261;
-  for (const b of data) {
-    h ^= b;
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16).padStart(8, '0').repeat(8).slice(0, 64);
-}
-
-function randomSalt() {
-  const arr = new Uint8Array(16);
-  try {
-    crypto.getRandomValues(arr);
-  } catch {
-    for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
-  }
-  return Array.from(arr).map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-export async function registerAccount(email: string, password: string, name: string): Promise<{ ok: boolean; error?: string }> {
-  email = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Enter a valid email address.' };
-  if (password.length < 8) return { ok: false, error: 'Use at least 8 characters for your password.' };
-  if (!name.trim()) return { ok: false, error: 'Enter your name.' };
-  const s = getState();
-  if (s.accounts.some((a) => a.email === email)) return { ok: false, error: 'An account with this email already exists on this device.' };
-  const salt = randomSalt();
-  const passHash = await hashPassword(password, salt);
-  setState({
-    accounts: [...s.accounts, { email, name: name.trim(), passHash, salt }],
-    user: { name: name.trim(), email, kind: 'account' },
+function applyBootstrap(data: Record<string, unknown>) {
+  // Keep queued local sessions that have not synced yet on top of server data.
+  const queue = readQueue();
+  const serverSessions = (data.sessions as SessionDoc[]) ?? [];
+  const queuedIds = new Set(queue.map((s) => s.id));
+  const sessions = [...serverSessions.filter((s) => !queuedIds.has(s.id)), ...queue];
+  set({
+    phase: 'app',
+    user: data.user as AppState['user'], profile: (data.profile as Profile) ?? null, settings: (data.settings as UserSettings) ?? defaultSettings,
+    program: (data.program as Program) ?? null, plans: (data.plans as Program[]) ?? [], sessions,
+    weights: (data.weights as BodyWeightLog[]) ?? [], measurements: (data.measurements as Measurement[]) ?? [], photos: (data.photos as PhotoMeta[]) ?? [],
+    nutrition: (data.nutrition as NutritionLog[]) ?? [], recovery: (data.recovery as RecoveryLog[]) ?? [],
+    friends: (data.friends as PersonLite[]) ?? [], incoming: (data.incoming as PersonLite[]) ?? [], outgoing: (data.outgoing as PersonLite[]) ?? [], blocked: (data.blocked as PersonLite[]) ?? [],
+    activity: (data.activity as ActivityItem[]) ?? [], challenges: (data.challenges as Challenge[]) ?? [], notifications: (data.notifications as NotificationItem[]) ?? [],
+    entitlement: (data.entitlement as Entitlement) ?? { plan: 'free', active: true }, pricing: (data.pricing as Pricing) ?? defaultPricing, invite: (data.invite as { code: string }) ?? null,
+    offlineCount: queue.length, error: null,
   });
-  return { ok: true };
 }
 
-export async function loginAccount(email: string, password: string): Promise<{ ok: boolean; error?: string }> {
-  email = email.trim().toLowerCase();
-  const acc = getState().accounts.find((a) => a.email === email);
-  if (!acc) return { ok: false, error: 'No account found for this email on this device.' };
-  const h = await hashPassword(password, acc.salt);
-  if (h !== acc.passHash) return { ok: false, error: 'Wrong password. Try again.' };
-  setState({ user: { name: acc.name, email: acc.email, kind: 'account' } });
-  return { ok: true };
+export async function init() {
+  try {
+    const me = await api<{ user: AppUser }>('/api/auth/me');
+    if (me.user) await refreshBootstrap();
+    else set({ phase: 'auth' });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 0) {
+      const cached = readCache();
+      if (cached?.user) { set({ ...cached, phase: 'app', offlineCount: readQueue().length }); return; }
+    }
+    set({ phase: 'auth' });
+  }
 }
 
-export function signOut() {
-  const s = getState();
-  setState({ user: null, profile: null, onboardDone: false, onboardStep: 0, program: null, activeSession: null });
-  void s;
+export async function flushQueue(): Promise<boolean> {
+  const queue = readQueue();
+  if (queue.length === 0) { set({ offlineCount: 0 }); return true; }
+  if (state.syncing) return false;
+  set({ syncing: true });
+  const remaining: SessionDoc[] = [];
+  let failed = false;
+  for (const doc of queue) {
+    if (failed) { remaining.push(doc); continue; }
+    try {
+      await api(`/api/sessions/${encodeURIComponent(doc.id)}`, 'PUT', doc);
+    } catch (err) {
+      failed = true;
+      remaining.push(doc);
+    }
+  }
+  writeQueue(remaining);
+  set({ syncing: false });
+  if (!failed) {
+    try { await refreshBootstrap(); } catch { /* stay with local state */ }
+    toast('Workout synced.');
+    return true;
+  }
+  return false;
 }
 
+// ---------------------------------------------------------------------------
+// Auth actions
+// ---------------------------------------------------------------------------
+export async function registerAccount(input: { email: string; password: string; name: string; username: string; invite?: string }): Promise<{ recoveryCode: string }> {
+  const res = await api<{ recoveryCode: string }>('/api/auth/register', 'POST', input);
+  await refreshBootstrap();
+  return res;
+}
+export async function loginAccount(email: string, password: string) {
+  await api('/api/auth/login', 'POST', { email, password });
+  await refreshBootstrap();
+}
+export async function guestLogin() {
+  await api('/api/auth/guest', 'POST', {});
+  await refreshBootstrap();
+}
+export async function recoverPassword(email: string, recoveryCode: string, newPassword: string) {
+  return api<{ ok: boolean; recoveryCode: string }>('/api/auth/recover', 'POST', { email, recoveryCode, newPassword });
+}
+export async function signOut() {
+  try { await api('/api/auth/logout', 'POST', {}); } catch { /* offline */ }
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+  state = { ...state, phase: 'auth', user: null, profile: null, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [], nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [], invite: null, offlineCount: 0 };
+  emit();
+}
+export function legacyLocalDataPresent(): boolean {
+  try { return !!localStorage.getItem(LEGACY_KEY); } catch { return false; }
+}
+export async function importLegacyData(): Promise<string> {
+  const raw = localStorage.getItem(LEGACY_KEY);
+  if (!raw) throw new Error('No old local data found.');
+  const res = await api<{ summary: { profile: boolean; plan: boolean; sessions: number; weights: number } }>('/api/import/legacy', 'POST', { state: JSON.parse(raw) });
+  localStorage.removeItem(LEGACY_KEY);
+  await refreshBootstrap();
+  return `Imported profile: ${res.summary.profile ? 'yes' : 'no'}, plan: ${res.summary.plan ? 'yes' : 'no'}, workouts: ${res.summary.sessions}, weights: ${res.summary.weights}.`;
+}
+
+// ---------------------------------------------------------------------------
+// Profile, settings, plan
+// ---------------------------------------------------------------------------
+export async function saveProfile(patch: Partial<Profile>) {
+  const res = await api<{ profile: Profile }>('/api/profile', 'PUT', { ...(state.profile ?? {}), ...patch });
+  set({ profile: res.profile });
+}
+export async function saveSettings(patch: Partial<UserSettings>) {
+  const res = await api<{ settings: UserSettings }>('/api/settings', 'PUT', patch);
+  set({ settings: res.settings });
+  applyTheme(res.settings.theme);
+}
+export function applyTheme(theme: 'dark' | 'light') {
+  document.documentElement.dataset.theme = theme;
+}
+export async function savePlan(plan: Program) {
+  const res = await api<{ program: Program }>('/api/plan', 'PUT', plan);
+  const plans = [res.program, ...state.plans.filter((p) => p.id !== res.program.id)].slice(0, 5);
+  set({ program: res.program, plans });
+}
+
+// ---------------------------------------------------------------------------
+// Workouts (offline-first)
+// ---------------------------------------------------------------------------
+export function cacheSessionLocally(doc: SessionDoc) {
+  const sessions = [...state.sessions.filter((s) => s.id !== doc.id), doc];
+  const queue = [...readQueue().filter((s) => s.id !== doc.id), doc];
+  writeQueue(queue);
+  set({ sessions });
+}
+export async function saveSession(doc: SessionDoc): Promise<{ offline: boolean; newPRs: AppState['lastNewPRs'] }> {
+  cacheSessionLocally(doc);
+  try {
+    const res = await api<{ session: SessionDoc; newPRs: AppState['lastNewPRs'] }>(`/api/sessions/${encodeURIComponent(doc.id)}`, 'PUT', doc);
+    writeQueue(readQueue().filter((s) => s.id !== doc.id));
+    const sessions = [...state.sessions.filter((s) => s.id !== doc.id && s.id !== res.session.id), res.session];
+    set({ sessions, lastNewPRs: res.newPRs ?? [] });
+    return { offline: false, newPRs: res.newPRs ?? [] };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 0) return { offline: true, newPRs: [] };
+    throw err;
+  }
+}
+export async function deleteSession(id: string) {
+  set({ sessions: state.sessions.filter((s) => s.id !== id) });
+  writeQueue(readQueue().filter((s) => s.id !== id));
+  try { await api(`/api/sessions/${encodeURIComponent(id)}`, 'DELETE'); } catch (err) { if (!(err instanceof ApiError && err.status === 0)) throw err; }
+  try { await refreshBootstrap(); } catch { /* offline */ }
+}
+
+// ---------------------------------------------------------------------------
+// Tracking logs
+// ---------------------------------------------------------------------------
+export async function logWeight(date: string, weightKg: number, note?: string) {
+  const res = await api<{ weights: BodyWeightLog[] }>('/api/weights', 'POST', { date, weightKg, note });
+  set({ weights: res.weights });
+}
+export async function logMeasurement(date: string, m: Record<string, number | string | undefined>) {
+  const res = await api<{ measurements: Measurement[] }>('/api/measurements', 'POST', { date, ...m });
+  set({ measurements: res.measurements });
+}
+export async function uploadPhoto(date: string, dataUrl: string, label?: string) {
+  const res = await api<{ photo: PhotoMeta }>('/api/photos', 'POST', { date, dataUrl, label });
+  set({ photos: [res.photo, ...state.photos] });
+}
+export async function fetchPhotoData(id: string) {
+  const res = await api<{ dataUrl: string }>(`/api/photos/${encodeURIComponent(id)}/data`);
+  return res.dataUrl;
+}
+export async function deletePhoto(id: string) {
+  await api(`/api/photos/${encodeURIComponent(id)}`, 'DELETE');
+  set({ photos: state.photos.filter((p) => p.id !== id) });
+}
+export async function addNutrition(date: string, meal: string, items: Record<string, unknown>[]) {
+  const res = await api<{ nutrition: NutritionLog[] }>('/api/nutrition', 'POST', { date, meal, items });
+  set({ nutrition: res.nutrition });
+}
+export async function deleteNutrition(id: string) {
+  await api(`/api/nutrition/${encodeURIComponent(id)}`, 'DELETE');
+  set({ nutrition: state.nutrition.filter((n) => n.id !== id) });
+}
+export async function saveRecovery(entry: Record<string, unknown>) {
+  const res = await api<{ recovery: RecoveryLog[] }>('/api/recovery', 'POST', entry);
+  set({ recovery: res.recovery });
+}
+
+// ---------------------------------------------------------------------------
+// Gym Bro social
+// ---------------------------------------------------------------------------
+export async function searchUsers(q: string): Promise<PersonLite[]> {
+  const res = await api<{ users: PersonLite[] }>(`/api/users/search?q=${encodeURIComponent(q)}`);
+  return res.users;
+}
+export async function friendAction(action: string, payload: Record<string, unknown>) {
+  await api(`/api/friends/${action}`, 'POST', payload);
+  await refreshBootstrap();
+}
+export async function friendSummary(id: string) {
+  return api<{ id: string; shareActivity: boolean; stats: { workouts28d: number; consistencyPct: number; improvementPct: number; coveragePct: number; prsCount: number } | null }>(`/api/friends/${encodeURIComponent(id)}/summary`);
+}
+export async function fetchLeaderboard(period: 'week' | 'month') {
+  return api<{ rows: LeaderRow[]; scoring: string }>(`/api/leaderboard?period=${period}`);
+}
+export async function createChallenge(input: Record<string, unknown>) {
+  const res = await api<{ id: string }>('/api/challenges', 'POST', input);
+  await refreshBootstrap();
+  return res.id;
+}
+export async function joinChallenge(id: string) {
+  await api(`/api/challenges/${encodeURIComponent(id)}/join`, 'POST', {});
+  await refreshBootstrap();
+}
+export async function fetchChallengeDetail(id: string) {
+  return api<{ challenge: Challenge; rankings: ChallengeRankRow[]; scoring: string }>(`/api/challenges/${encodeURIComponent(id)}`);
+}
+export async function markNotificationsRead(id?: string) {
+  await api('/api/notifications/read', 'POST', id ? { id } : {});
+  set({ notifications: state.notifications.map((n) => (!id || n.id === id ? { ...n, readAt: new Date().toISOString() } : n)) });
+}
+
+// ---------------------------------------------------------------------------
+// Subscription, account
+// ---------------------------------------------------------------------------
+export async function requestCheckout(plan: 'monthly' | 'yearly') {
+  return api<{ error: string; code: string; checkout: { plan: string; amountInr: number; currency: string }; activation: string }>('/api/subscription/checkout', 'POST', { plan });
+}
+export async function planMeal(input: Record<string, unknown>) {
+  return api<MealPlanResult>('/api/nutrition/meal-plan', 'POST', input);
+}
+export function isPro(): boolean {
+  return state.entitlement?.plan === 'pro' && state.entitlement?.active !== false;
+}
+export async function downloadExport() {
+  const data = await api<Record<string, unknown>>('/api/me/export');
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `strive-export-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 export async function deleteAccount() {
-  // Remove the account record and all local data for this user.
-  const s = getState();
-  const email = s.user?.email;
-  setState({
-    accounts: s.accounts.filter((a) => a.email !== email),
-  });
-  resetAll();
+  await api('/api/me', 'DELETE', { confirm: 'DELETE' });
+  await signOut();
 }
 
-export function exportData(): string {
-  return JSON.stringify(getState(), null, 2);
+export function newId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
 }
 
-export function importData(json: string): { ok: boolean; error?: string } {
-  try {
-    const parsed = JSON.parse(json) as Partial<AppState>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.version) return { ok: false, error: 'This file is not a STRIVE export.' };
-    setState({ ...defaultState(), ...parsed });
-    return { ok: true };
-  } catch {
-    return { ok: false, error: 'Could not read this file. Check that it is valid JSON.' };
-  }
-}
-
-export function uid(prefix = 'id') {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+// Keep the offline queue syncing when connectivity returns.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { void flushQueue(); });
 }

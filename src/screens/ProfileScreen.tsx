@@ -1,191 +1,196 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+import type { Go } from '../App';
 import type { Equipment, Profile } from '../types';
-import { Btn, Card, Chip, Field, inputCls, Notice, SectionTitle } from '../components/ui';
+import { Btn, Card, Chip, Field, Notice, PageHeader, SectionTitle, Toggle, inputCls } from '../components/ui';
 import { EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATIONS } from '../data/metadata';
-import { cmToFeetIn, feetInToCm, generateProgram, kgToLb, lbToKg } from '../lib/fitness';
-import { deleteAccount, exportData, importData, setState, signOut, useApp } from '../lib/store';
+import { DIET_PREFERENCES, COOKING_OPTIONS, RESTRICTIONS } from '../lib/nutrition';
+import { cmToFeetIn, feetInToCm, kgToLb, lbToKg } from '../lib/fitness';
+import {
+  ApiError, applyTheme, deleteAccount, downloadExport, importLegacyData, isPro, legacyLocalDataPresent, saveProfile, saveSettings, signOut, toast, useApp,
+} from '../lib/store';
 
-export default function ProfileScreen({ onPersonalize }: { onPersonalize: () => void }) {
+export default function ProfileScreen({ go }: { go: Go }) {
   const s = useApp();
-  const p = s.profile;
-  const [msg, setMsg] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const p = draft ?? s.profile;
+  const pro = isPro();
+  const hasLegacy = legacyLocalDataPresent();
 
-  if (!p) return null;
-  const update = (patch: Partial<Profile>) => setState({ profile: { ...p, ...patch } });
-  const toggle = <T,>(arr: T[], v: T): T[] => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
+  if (!p || !s.user) return null;
+  const set = <K extends keyof Profile>(k: K, v: Profile[K]) => setDraft({ ...p, [k]: v });
+  const toggle = <T,>(list: T[], v: T): T[] => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-  const download = () => {
-    const blob = new Blob([exportData()], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `strive-data-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setMsg('Data exported as a JSON file.');
+  const run = async (key: string, fn: () => Promise<unknown>, okMsg: string) => {
+    setBusy(true);
+    void key;
+    try { await fn(); toast(okMsg); }
+    catch (err) { toast(err instanceof ApiError || err instanceof Error ? err.message : 'Could not save. Check your connection.'); }
+    finally { setBusy(false); }
   };
 
-  const onImport = async (file: File) => {
-    const text = await file.text();
-    const res = importData(text);
-    setMsg(res.ok ? 'Data imported.' : res.error ?? 'Import failed.');
+  const save = async () => {
+    if (!draft) { toast('No changes to save.'); return; }
+    if (draft.weightKg != null && (draft.weightKg < 25 || draft.weightKg > 400)) { toast('Enter a body weight between 25 and 400 kg.'); return; }
+    if (draft.heightCm != null && (draft.heightCm < 100 || draft.heightCm > 250)) { toast('Enter a height between 100 and 250 cm.'); return; }
+    await run('save', () => saveProfile({ ...draft, name: draft.name.trim() || s.user?.name || s.user?.username || 'Athlete' }), 'Profile saved. Rebuild your plan in the planner to apply training changes.');
+    setDraft(null);
   };
+
+  const privacy = s.settings.privacy;
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 pb-6 pt-3">
-      <div className="flex items-center justify-between">
-        <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-bone">Profile</h1>
-        <span className="rounded-full border border-line px-2.5 py-1 text-[10px] text-steel">{s.user?.kind === 'guest' ? 'Guest · saved on this device' : 'Local account · saved on this device'}</span>
-      </div>
+    <div className="mx-auto max-w-2xl space-y-4">
+      <PageHeader title="Profile & Settings" sub="Your account, training preferences, privacy and data controls." action={<Btn variant="outline" onClick={() => go('onboarding')}>Guided setup</Btn>} />
 
       <Card>
-        <div className="flex items-center justify-between">
+        <SectionTitle>Account</SectionTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-steel">Signed in as</p>
-            <p className="font-display text-xl font-bold uppercase text-bone">{s.user?.name ?? p.name}</p>
-            {s.user?.email && <p className="text-xs text-steel">{s.user.email}</p>}
+            <p className="font-display text-xl font-bold uppercase text-bone">{s.user.name || s.user.username}</p>
+            <p className="text-xs text-steel">@{s.user.username}{s.user.email ? ` · ${s.user.email}` : ''}</p>
+            <p className="mt-1 text-[10px] text-steel">{s.user.isGuest ? 'Guest account — data is linked to this browser session. Create a full account to keep it.' : 'Account with password sign-in and a recovery code.'}</p>
           </div>
-          <Btn variant="outline" className="px-3 py-1.5 text-xs" onClick={() => setEditing((x) => !x)}>{editing ? 'Close' : 'Edit'}</Btn>
+          <span className="rounded-full border border-line px-2.5 py-1 text-[10px] text-steel">{pro ? 'STRIVE Pro' : 'Free plan'}</span>
         </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Btn variant="outline" className="px-3 py-2 text-xs" onClick={() => go('subscription')}>{pro ? 'Manage subscription' : 'See STRIVE Pro'}</Btn>
+          <Btn variant="outline" className="px-3 py-2 text-xs" onClick={() => void signOut()}>Sign out</Btn>
+        </div>
+      </Card>
 
-        {editing ? (
-          <div className="mt-3 space-y-3">
-            <Field label="Name"><input className={inputCls} value={p.name} onChange={(e) => update({ name: e.target.value })} /></Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="Age"><input className={inputCls} type="number" min={13} max={100} value={p.age ?? ''} onChange={(e) => update({ age: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-              <Field label="Sex (for energy estimates)">
-                <select className={inputCls} value={p.gender ?? ''} onChange={(e) => update({ gender: (e.target.value || undefined) as Profile['gender'] })}>
-                  <option value="">Prefer not to say</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
-                </select>
+      <Card>
+        <SectionTitle action={draft ? <span className="text-[10px] font-semibold text-warn">Unsaved changes</span> : undefined}>Your details</SectionTitle>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <Field label="Name"><input className={inputCls} maxLength={60} value={p.name} onChange={(e) => set('name', e.target.value)} /></Field>
+          <Field label="Age"><input type="number" min={13} max={110} className={inputCls} value={p.age ?? ''} onChange={(e) => set('age', e.target.value ? Number(e.target.value) : null)} /></Field>
+          <Field label="Sex (for calorie estimates)">
+            <select className={inputCls} value={p.gender ?? ''} onChange={(e) => set('gender', (e.target.value || null) as Profile['gender'])}>
+              <option value="">Prefer not to say</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
+            </select>
+          </Field>
+          <Field label="Units">
+            <div className="flex gap-2 pt-1"><Chip active={p.units === 'metric'} onClick={() => set('units', 'metric')}>kg / cm</Chip><Chip active={p.units === 'imperial'} onClick={() => set('units', 'imperial')}>lb / ft, in</Chip></div>
+          </Field>
+          {p.units === 'metric' ? (
+            <>
+              <Field label="Height (cm)"><input type="number" min={100} max={250} className={inputCls} value={p.heightCm ?? ''} onChange={(e) => set('heightCm', e.target.value ? Number(e.target.value) : null)} /></Field>
+              <Field label="Body weight (kg)"><input type="number" step="0.1" min={25} max={400} className={inputCls} value={p.weightKg ?? ''} onChange={(e) => set('weightKg', e.target.value ? Number(e.target.value) : null)} /></Field>
+            </>
+          ) : (
+            <>
+              <Field label="Height (ft / in)">
+                <div className="flex gap-2">
+                  <input type="number" min={3} max={8} className={inputCls} value={p.heightCm ? cmToFeetIn(p.heightCm).ft : ''} onChange={(e) => set('heightCm', e.target.value ? feetInToCm(Number(e.target.value), p.heightCm ? cmToFeetIn(p.heightCm).inch : 0) : null)} />
+                  <input type="number" min={0} max={11} className={inputCls} value={p.heightCm ? cmToFeetIn(p.heightCm).inch : ''} onChange={(e) => set('heightCm', feetInToCm(p.heightCm ? cmToFeetIn(p.heightCm).ft : 0, Number(e.target.value)))} />
+                </div>
               </Field>
-            </div>
-            <Field label="Units">
-              <div className="flex gap-2">
-                <Chip active={p.units === 'metric'} onClick={() => update({ units: 'metric' })}>kg / cm</Chip>
-                <Chip active={p.units === 'imperial'} onClick={() => update({ units: 'imperial' })}>lb / ft, in</Chip>
-              </div>
-            </Field>
-            {p.units === 'metric' ? (
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Height (cm)"><input className={inputCls} type="number" value={p.heightCm ?? ''} onChange={(e) => update({ heightCm: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-                <Field label="Weight (kg)"><input className={inputCls} type="number" value={p.weightKg ?? ''} onChange={(e) => update({ weightKg: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2">
-                <Field label="Height (ft)"><input className={inputCls} type="number" value={p.heightCm ? cmToFeetIn(p.heightCm).ft : ''} onChange={(e) => update({ heightCm: e.target.value ? feetInToCm(Number(e.target.value), p.heightCm ? cmToFeetIn(p.heightCm).inch : 0) : undefined })} /></Field>
-                <Field label="(in)"><input className={inputCls} type="number" value={p.heightCm ? cmToFeetIn(p.heightCm).inch : ''} onChange={(e) => update({ heightCm: feetInToCm(p.heightCm ? cmToFeetIn(p.heightCm).ft : 0, Number(e.target.value)) })} /></Field>
-                <Field label="Weight (lb)"><input className={inputCls} type="number" value={p.weightKg ? Math.round(kgToLb(p.weightKg) * 10) / 10 : ''} onChange={(e) => update({ weightKg: e.target.value ? lbToKg(Number(e.target.value)) : undefined })} /></Field>
-              </div>
-            )}
-            <Field label="Anatomy model preference">
-              <div className="flex gap-2">
-                <Chip active={p.anatomyModel === 'male'} onClick={() => update({ anatomyModel: 'male' })}>Male anatomy</Chip>
-                <Chip active={p.anatomyModel === 'female'} onClick={() => update({ anatomyModel: 'female' })}>Female anatomy</Chip>
-              </div>
-            </Field>
-            <Field label="Explanation depth">
-              <div className="flex gap-2">
-                <Chip active={s.settings.depth === 'beginner'} onClick={() => setState({ settings: { ...s.settings, depth: 'beginner' } })}>Beginner</Chip>
-                <Chip active={s.settings.depth === 'advanced'} onClick={() => setState({ settings: { ...s.settings, depth: 'advanced' } })}>Advanced</Chip>
-              </div>
-            </Field>
-            <Btn className="w-full" onClick={() => { setEditing(false); setMsg('Profile saved.'); }}>Save changes</Btn>
-          </div>
-        ) : (
-          <div className="mt-3 space-y-1 text-xs text-silver">
-            <p>Goal: <span className="text-bone">{GOALS.find((g) => g.id === p.primaryGoal)?.label ?? p.primaryGoal}</span>{p.secondaryGoals.length > 0 ? ` · also ${p.secondaryGoals.map((g) => GOALS.find((x) => x.id === g)?.label).join(', ')}` : ''}</p>
-            <p>Experience: <span className="text-bone">{EXPERIENCE_LABELS[p.experience]}</span></p>
-            <p>Training week: <span className="text-bone">{p.daysPerWeek} days · {p.sessionMinutes} min · {p.preferredTime}</span></p>
-            <p>Anatomy model: <span className="text-bone">{p.anatomyModel}</span> · Units: {p.units === 'metric' ? 'kg / cm' : 'lb / ft, in'}</p>
-            <p>Limitations: <span className="text-bone">{p.limitations.length ? p.limitations.join(', ') : 'None reported'}</span></p>
-          </div>
-        )}
+              <Field label="Body weight (lb)"><input type="number" step="0.1" className={inputCls} value={p.weightKg ? Math.round(kgToLb(p.weightKg) * 10) / 10 : ''} onChange={(e) => set('weightKg', e.target.value ? Math.round(lbToKg(Number(e.target.value)) * 10) / 10 : null)} /></Field>
+            </>
+          )}
+          <Field label="Target body weight (kg, optional)"><input type="number" step="0.1" min={25} max={400} className={inputCls} value={p.targetWeightKg ?? ''} onChange={(e) => set('targetWeightKg', e.target.value ? Number(e.target.value) : null)} /></Field>
+          <Field label="3D anatomy model">
+            <div className="flex gap-2 pt-1"><Chip active={p.anatomyModel === 'male'} onClick={() => set('anatomyModel', 'male')}>Male</Chip><Chip active={p.anatomyModel === 'female'} onClick={() => set('anatomyModel', 'female')}>Female</Chip></div>
+          </Field>
+        </div>
+        <p className="mt-2 text-[10px] text-steel">Body weight, photos and food logs are private and never shared with Gym Bros or on the leaderboard.</p>
       </Card>
 
       <Card>
         <SectionTitle>Training preferences</SectionTitle>
         <div className="space-y-3">
           <Field label="Primary goal">
-            <select className={inputCls} value={p.primaryGoal} onChange={(e) => update({ primaryGoal: e.target.value })}>
-              {GOALS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
-            </select>
+            <select className={inputCls} value={p.primaryGoal} onChange={(e) => set('primaryGoal', e.target.value)}>{GOALS.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}</select>
           </Field>
           <Field label="Experience">
-            <select className={inputCls} value={p.experience} onChange={(e) => update({ experience: e.target.value as Profile['experience'] })}>
-              {EXPERIENCE_ORDER.map((x) => <option key={x} value={x}>{EXPERIENCE_LABELS[x]}</option>)}
-            </select>
+            <select className={inputCls} value={p.experience} onChange={(e) => set('experience', e.target.value as Profile['experience'])}>{EXPERIENCE_ORDER.map((x) => <option key={x} value={x}>{EXPERIENCE_LABELS[x]}</option>)}</select>
           </Field>
           <Field label={`Training days per week: ${p.daysPerWeek}`}>
-            <input type="range" min={1} max={7} value={p.daysPerWeek} onChange={(e) => update({ daysPerWeek: Number(e.target.value) })} className="w-full accent-[#C8F04B]" />
+            <input type="range" min={1} max={7} value={p.daysPerWeek} onChange={(e) => set('daysPerWeek', Number(e.target.value))} className="w-full accent-[#C8F04B]" />
           </Field>
           <Field label={`Session length: ${p.sessionMinutes} min`}>
-            <input type="range" min={20} max={120} step={5} value={p.sessionMinutes} onChange={(e) => update({ sessionMinutes: Number(e.target.value) })} className="w-full accent-[#C8F04B]" />
+            <input type="range" min={20} max={120} step={5} value={p.sessionMinutes} onChange={(e) => set('sessionMinutes', Number(e.target.value))} className="w-full accent-[#C8F04B]" />
           </Field>
           <Field label="Equipment available">
-            <div className="flex flex-wrap gap-1.5">
-              {EQUIPMENT_OPTIONS.map((eq) => (
-                <Chip key={eq.id} active={p.equipment.includes(eq.id)} onClick={() => update({ equipment: toggle(p.equipment, eq.id as Equipment) })}>{eq.label}</Chip>
-              ))}
-            </div>
+            <div className="flex flex-wrap gap-1.5">{EQUIPMENT_OPTIONS.map((eq) => (
+              <Chip key={eq.id} active={p.equipment.includes(eq.id)} onClick={() => set('equipment', toggle(p.equipment, eq.id as Equipment))}>{eq.label}</Chip>
+            ))}</div>
           </Field>
           <Field label="Injury or limitation flags" hint="Used only to flag related exercises and offer gentler options. STRIVE does not diagnose.">
-            <div className="flex flex-wrap gap-1.5">
-              {LIMITATIONS.map((l) => (
-                <Chip key={l.id} active={p.limitations.includes(l.id)} onClick={() => update({ limitations: toggle(p.limitations, l.id) })}>{l.label}</Chip>
-              ))}
-            </div>
+            <div className="flex flex-wrap gap-1.5">{LIMITATIONS.map((l) => (
+              <Chip key={l.id} active={p.limitations.includes(l.id)} onClick={() => set('limitations', toggle(p.limitations, l.id))}>{l.label}</Chip>
+            ))}</div>
           </Field>
-          <Btn className="w-full" onClick={() => {
-            if (!s.program) { setState({ program: generateProgram(p) }); setMsg('Program generated with your new preferences.'); return; }
-            const ok = window.confirm('Rebuild your program with these preferences? Your current program days will be replaced. Workout history is kept.');
-            if (ok) { setState({ program: generateProgram(p) }); setMsg('Program rebuilt with your new preferences.'); }
-          }}>Rebuild program from these preferences</Btn>
-          <Btn variant="outline" className="w-full" onClick={onPersonalize}>Open full onboarding again</Btn>
         </div>
-        {msg && <p className="mt-2 text-xs text-lime">{msg}</p>}
       </Card>
 
       <Card>
-        <SectionTitle>Reminders & privacy</SectionTitle>
-        <Field label="Reminder time" hint="Saved with your preferences. This build does not send reminders while the app is closed, because there is no server or push service yet.">
-          <input type="time" className={inputCls} value={s.settings.reminderTime ?? ''} onChange={(e) => setState({ settings: { ...s.settings, reminderTime: e.target.value || null } })} />
+        <SectionTitle>Food preferences</SectionTitle>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <Field label="Diet">
+            <select className={inputCls} value={p.dietPreference} onChange={(e) => set('dietPreference', e.target.value)}>{DIET_PREFERENCES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
+          </Field>
+          <Field label="Cooking setup">
+            <select className={inputCls} value={p.cookingEquipment} onChange={(e) => set('cookingEquipment', e.target.value)}>{COOKING_OPTIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+          </Field>
+          <Field label="Monthly food budget (₹)"><input type="number" min={100} max={100000} className={inputCls} value={p.nutritionBudgetInr ?? ''} onChange={(e) => set('nutritionBudgetInr', e.target.value ? Number(e.target.value) : null)} /></Field>
+          <Field label="Hostel or mess meals">
+            <div className="flex gap-2 pt-1"><Chip active={p.hostelMeals} onClick={() => set('hostelMeals', true)}>Yes</Chip><Chip active={!p.hostelMeals} onClick={() => set('hostelMeals', false)}>No</Chip></div>
+          </Field>
+        </div>
+        <Field label="Food restrictions">
+          <div className="mt-1 flex flex-wrap gap-1.5">{RESTRICTIONS.map((r) => (
+            <Chip key={r.id} active={p.foodRestrictions.includes(r.id)} onClick={() => set('foodRestrictions', toggle(p.foodRestrictions, r.id))}>{r.label}</Chip>
+          ))}</div>
         </Field>
-        <div className="mt-2 flex items-center justify-between rounded-lg border border-line bg-carbon px-3 py-2.5">
-          <span className="text-xs text-bone">Respect quiet hours (no alerts at night)</span>
-          <button onClick={() => setState({ settings: { ...s.settings, quietHours: !s.settings.quietHours } })} className={`rounded-md px-3 py-1 text-xs font-semibold ${s.settings.quietHours ? 'bg-lime text-ink' : 'bg-charcoal text-silver'}`}>{s.settings.quietHours ? 'On' : 'Off'}</button>
+      </Card>
+
+      <div className="flex flex-wrap gap-2">
+        <Btn className="flex-1" onClick={() => void save()} disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</Btn>
+        {draft && <Btn variant="outline" onClick={() => setDraft(null)}>Discard changes</Btn>}
+      </div>
+
+      <Card>
+        <SectionTitle>Privacy</SectionTitle>
+        <Toggle label="Share my workout activity with my Gym Bros (for the leaderboard, challenges and friend progress summary)" checked={privacy.shareActivity} onChange={(v) => void run('share', () => saveSettings({ privacy: { ...privacy, shareActivity: v } }), v ? 'Activity sharing is on.' : 'Activity sharing is off. Your training is hidden from friends.')} />
+        <Toggle label="Let other users find me by my name or username" checked={privacy.profileVisible} onChange={(v) => void run('visible', () => saveSettings({ privacy: { ...privacy, profileVisible: v } }), v ? 'Your profile is visible in search.' : 'You no longer appear in user search.')} />
+        <div className="mt-3 space-y-1 rounded-xl bg-carbon px-3 py-2.5 text-[11px] text-steel">
+          <p><strong className="text-silver">Always private:</strong> body weight and measurements, progress photos, nutrition and food logs, recovery and medical notes, and your individual workout details.</p>
+          <p>Friends see only a summary: workouts in 28 days, consistency, improvement, muscle coverage and record count — and only when you allow activity sharing. There is no public profile page and no public URL to your data.</p>
         </div>
-        <Notice>The app stores your data only on this device. Progress photos are not implemented in this build. There is no public sharing of your data.</Notice>
       </Card>
 
       <Card>
-        <SectionTitle>STRIVE Pro</SectionTitle>
-        <p className="text-xs leading-relaxed text-silver">STRIVE Pro is planned for advanced analytics and expanded programs. Payments are not active in this build, so nothing is locked, no card is requested, and no subscription is created. All current features are available to every user.</p>
+        <SectionTitle>Appearance</SectionTitle>
+        <div className="flex items-center justify-between gap-2">
+          <div><p className="text-sm font-semibold text-bone">Theme: {s.settings.theme === 'dark' ? 'Dark' : 'Light'}</p><p className="text-[11px] text-steel">Saved to your account and applied on every device.</p></div>
+          <Btn variant="outline" onClick={() => { const next = s.settings.theme === 'dark' ? 'light' : 'dark'; applyTheme(next); void saveSettings({ theme: next }).catch(() => { toast('Saved on this device only.'); void saveSettings({}); }); }}>{s.settings.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}</Btn>
+        </div>
       </Card>
 
       <Card>
         <SectionTitle>Your data</SectionTitle>
         <div className="flex flex-wrap gap-2">
-          <Btn variant="outline" className="flex-1" onClick={download}>Export data</Btn>
-          <Btn variant="outline" className="flex-1" onClick={() => fileRef.current?.click()}>Import data</Btn>
-          <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImport(f); e.target.value = ''; }} />
+          <Btn variant="outline" className="flex-1" onClick={() => void downloadExport().then(() => toast('Export downloaded. It contains all your STRIVE data.')).catch((err) => toast(err instanceof Error ? err.message : 'Export failed.'))}>Export my data (JSON)</Btn>
+          {hasLegacy && <Btn variant="outline" className="flex-1" onClick={() => void run('legacy', importLegacyData, 'Old local STRIVE data imported into your account.')}>Import old local data</Btn>}
         </div>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {s.user?.kind === 'account' && <Btn variant="outline" className="flex-1" onClick={() => { signOut(); }}>Sign out</Btn>}
-          {s.user?.kind === 'guest' && <Btn variant="outline" className="flex-1" onClick={() => { signOut(); }}>Leave guest mode</Btn>}
-          <Btn variant="danger" className="flex-1" onClick={() => setConfirmDelete((x) => !x)}>Delete my data</Btn>
-        </div>
-        {confirmDelete && (
-          <div className="mt-2 rounded-lg border border-error/50 bg-error/10 p-3">
-            <p className="text-xs leading-relaxed text-silver">This removes your profile, program, workout history, cardio, measurements, check-ins and local account from this browser. It cannot be undone. Export your data first if you want a copy.</p>
-            <div className="mt-2 flex gap-2">
-              <Btn variant="danger" className="flex-1" onClick={() => { void deleteAccount(); }}>Yes, delete everything</Btn>
-              <Btn variant="outline" className="flex-1" onClick={() => setConfirmDelete(false)}>Cancel</Btn>
+        <p className="mt-2 text-[11px] leading-relaxed text-steel">Export includes your profile, plan, sessions, body weight, measurements, nutrition, recovery and challenge membership. Photos are available only in the app.</p>
+        <div className="mt-3">
+          {!confirmDelete ? (
+            <Btn variant="danger" onClick={() => setConfirmDelete(true)}>Delete my account and data</Btn>
+          ) : (
+            <div className="rounded-xl border border-error/50 bg-error/10 p-3">
+              <p className="text-xs leading-relaxed text-silver">This permanently removes your account, workouts, plan, logs, photos, friendships and challenge entries. It cannot be undone. Export your data first if you want a copy.</p>
+              <div className="mt-2 flex gap-2">
+                <Btn variant="danger" className="flex-1" onClick={() => { void deleteAccount().catch((err) => toast(err instanceof Error ? err.message : 'Could not delete the account.')); }}>Yes, delete everything</Btn>
+                <Btn variant="outline" className="flex-1" onClick={() => setConfirmDelete(false)}>Cancel</Btn>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </Card>
+      <Notice tone="warn">STRIVE is a fitness tracker and information tool. It does not diagnose, treat or cure any condition. Speak to a qualified health professional for medical advice.</Notice>
     </div>
   );
 }

@@ -1,4 +1,3 @@
-import manifest from './visualAssetManifest.json';
 import { ANATOMY_STRUCTURES, type AnatomyStructure } from 'open-anatomy-3d';
 
 export type AnatomyGender = 'male' | 'female';
@@ -7,10 +6,11 @@ export interface VisualAssetEntry {
   path: string;
   assetStatus: AssetStatus;
   licenseReference: string | null;
-  licenseReview: 'pending' | 'passed' | 'failed';
 }
-
-export const ANATOMY_MODEL_ASSETS = manifest.anatomy as Record<AnatomyGender, VisualAssetEntry>;
+export const ANATOMY_MODEL_ASSETS: Record<AnatomyGender, VisualAssetEntry> = {
+  male: { path: '/assets/anatomy/male.glb', assetStatus: 'present-unreviewed', licenseReference: 'open-anatomy-3d@0.1.0 (CC BY 4.0) base body surface' },
+  female: { path: '/assets/anatomy/female.glb', assetStatus: 'present-unreviewed', licenseReference: 'open-anatomy-3d@0.1.0 (CC BY 4.0) base body surface' },
+};
 export interface ReferenceAnatomySet {
   muscles: string;
   skeleton: string;
@@ -28,7 +28,7 @@ export const REFERENCE_ANATOMY_ASSETS: Record<AnatomyGender, { desktop: Referenc
   },
 };
 export const REFERENCE_ANATOMY_ATTRIBUTION =
-  'STRIVE reference anatomy study GLBs (362 separately meshed muscles and 272 bones per model; female breast surface meshes in a separate soft-tissue layer), derived from BodyParts3D (DBCLS, CC BY-SA 2.1 Japan) and Z-Anatomy (CC BY-SA 4.0), exported for STRIVE.';
+  'STRIVE reference anatomy study GLBs (362 separately meshed muscles and 272 bones per model; female breast tissue in a separate soft-tissue layer, reconstructed for STRIVE), derived from BodyParts3D (DBCLS, CC BY-SA 2.1 Japan) and Z-Anatomy (CC BY-SA 4.0).';
 
 export const ANATOMY_STRUCTURE_BY_KEY: ReadonlyMap<string, AnatomyStructure> = new Map(ANATOMY_STRUCTURES.map((structure) => [structure.key, structure]));
 export const ANATOMY_MUSCLE_GROUPS = ANATOMY_STRUCTURES.filter((structure) => structure.system === 'muscles');
@@ -69,16 +69,3 @@ export function anatomyGroupsForMuscle(muscleId: string): AnatomyStructure[] {
 export function anatomyMuscleIdsForGroup(groupKey: string): string[] {
   return membersForStructure(groupKey);
 }
-
-export function getExerciseAnimationAsset(exerciseId: string, gender: AnatomyGender): VisualAssetEntry {
-  const entry = manifest.exercises.find((item) => item.exerciseId === exerciseId);
-  if (entry) return entry[gender] as VisualAssetEntry;
-  return {
-    path: `/assets/exercises/${gender}/${exerciseId}.glb`,
-    assetStatus: 'missing',
-    licenseReference: null,
-    licenseReview: 'pending',
-  };
-}
-
-export const VISUAL_ASSET_CONTRACT = manifest.assetContract;

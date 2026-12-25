@@ -1,420 +1,286 @@
 import { useMemo, useState } from 'react';
+import type { Go } from '../App';
 import type { Muscle } from '../types';
 import AnatomyViewer, { type AnatomyMode } from '../components/AnatomyViewer';
-import { Btn, Card, Chip, Notice, Sheet } from '../components/ui';
-import { MUSCLES, MUSCLE_BY_ID, REGION_LABELS, TERMS } from '../data/muscles';
+import { Badge, Btn, Card, Chip, Icon, PageHeader, Notice, Sheet, Stat } from '../components/ui';
+import { MUSCLES, MUSCLE_BY_ID, REGION_LABELS } from '../data/muscles';
 import { LIMITATION_MUSCLES, exercisesForMuscle } from '../data/metadata';
-import {
-  ANATOMY_MODEL_ASSETS,
-  ANATOMY_STRUCTURE_BY_KEY,
-  anatomyGroupsForMuscle,
-  anatomyMuscleIdsForGroup,
-} from '../data/visualAssets';
-import type { AnatomyStructure } from 'open-anatomy-3d';
-import { setState, useApp } from '../lib/store';
+import { anatomyGroupsForMuscle } from '../data/visualAssets';
 import { BODY_JOURNEY_PART_BY_KEY } from '../lib/detailedAnatomy';
+import {
+  HEAT_COLORS, HEATMAP_MODES, buildHeatmap, buildStrength, dayKey, muscleStats, recoveryScore, type HeatmapMode,
+} from '../lib/analytics';
+import { isPro, saveProfile, useApp } from '../lib/store';
+import { EXERCISE_BY_ID } from '../data/metadata';
 
-const MODES: { id: AnatomyMode; label: string; hint: string }[] = [
-  { id: 'muscles', label: 'Muscular anatomy', hint: 'Reference model with 362 separately meshed muscles in educational colours.' },
-  { id: 'skeleton', label: 'Skeleton', hint: 'Reference skeleton with separate bones.' },
-  { id: 'combined', label: 'Combined', hint: 'Muscles shown over the skeleton.' },
-  { id: 'xray', label: 'X-ray', hint: 'Muscles become transparent over the skeleton.' },
-  { id: 'isolation', label: 'Isolate muscle', hint: 'Show only the selected muscle parts.' },
-  { id: 'joints', label: 'Joint points', hint: 'Skeleton with catalog joint locations.' },
+const ANATOMY_MODES: { id: AnatomyMode; label: string }[] = [
+  { id: 'combined', label: 'Combined' }, { id: 'muscles', label: 'Muscles' }, { id: 'skeleton', label: 'Skeleton' },
+  { id: 'xray', label: 'X-ray' }, { id: 'isolation', label: 'Isolate' }, { id: 'joints', label: 'Joints' },
 ];
 
-export default function AnatomyScreen({ openExercise }: { openExercise: (id: string) => void }) {
+export default function AnatomyScreen({ go }: { go: Go }) {
   const s = useApp();
   const p = s.profile;
   const [gender, setGender] = useState<'male' | 'female'>(p?.anatomyModel ?? 'male');
-  // Combined view (muscles over the skeleton) is the default.
-  const [mode, setMode] = useState<AnatomyMode>('combined');
+  const [anatomyMode, setAnatomyMode] = useState<AnatomyMode>('combined');
+  const [heatMode, setHeatMode] = useState<HeatmapMode>('weekly');
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [selectedPartKey, setSelectedPartKey] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [showSkeleton, setShowSkeleton] = useState(false);
-  const [showSoftTissue, setShowSoftTissue] = useState(true);
   const [showDeep, setShowDeep] = useState(true);
+  const [showSoftTissue, setShowSoftTissue] = useState(true);
   const [naturalColors, setNaturalColors] = useState(false);
   const [demo, setDemo] = useState(false);
-  const [opacity, setOpacity] = useState(1);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [showList, setShowList] = useState(false);
-  const [layerOpen, setLayerOpen] = useState(false);
-  const [modeOpen, setModeOpen] = useState(false);
-  const [exerciseListOpen, setExerciseListOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [depth, setDepth] = useState<'beginner' | 'advanced'>(s.settings.depth);
+  const [legendOpen, setLegendOpen] = useState(false);
+
+  const now = useMemo(() => new Date(), []);
+  const heat = useMemo(() => buildHeatmap(heatMode, s.sessions, p, s.program, now), [heatMode, s.sessions, p, s.program, now]);
+  const heatColors = useMemo(() => {
+    if (heatMode === 'explore' || !isPro()) return null;
+    const out: Record<string, string> = {};
+    for (const [id, st] of Object.entries(heat.colors)) out[id] = HEAT_COLORS[st];
+    return out;
+  }, [heat, heatMode]);
+  const ms = useMemo(() => muscleStats(s.sessions, p, s.program, { now, rangeDays: heatMode === 'monthly' ? 30 : 7 }), [s.sessions, p, s.program, now, heatMode]);
+  const strength = useMemo(() => buildStrength(s.sessions), [s.sessions]);
 
   const muscle: Muscle | null = selected ? MUSCLE_BY_ID[selected] ?? null : null;
   const selectedPartName = selectedPartKey ? BODY_JOURNEY_PART_BY_KEY.get(selectedPartKey)?.name ?? null : null;
-  const selectedStructure = selectedGroupKey ? ANATOMY_STRUCTURE_BY_KEY.get(selectedGroupKey) ?? null : null;
-  const visualizationAvailable = ANATOMY_MODEL_ASSETS[gender].assetStatus !== 'missing';
   const selectedGroups = useMemo(() => {
     if (selectedGroupKey) return [selectedGroupKey];
-    if (selected) return anatomyGroupsForMuscle(selected).map((structure) => structure.key);
+    if (selected) return anatomyGroupsForMuscle(selected).map((g) => g.key);
     return [];
   }, [selected, selectedGroupKey]);
-  const mappedGroups = useMemo(() => muscle ? anatomyGroupsForMuscle(muscle.id) : [], [muscle]);
-  const mappedMuscles = useMemo(() => {
-    const ids = new Set(mappedGroups.flatMap((group) => anatomyMuscleIdsForGroup(group.key)));
-    return Array.from(ids).map((id) => MUSCLE_BY_ID[id]).filter((entry): entry is Muscle => !!entry);
-  }, [mappedGroups]);
-  const activeGroupMuscles = useMemo(() => selectedStructure
-    ? anatomyMuscleIdsForGroup(selectedStructure.key).map((id) => MUSCLE_BY_ID[id]).filter((entry): entry is Muscle => !!entry)
-    : [], [selectedStructure]);
-
   const discomfortIds = useMemo(() => {
     const out = new Set<string>();
     (p?.limitations ?? []).forEach((l) => (LIMITATION_MUSCLES[l] ?? []).forEach((m) => out.add(m)));
     return Array.from(out);
   }, [p?.limitations]);
-
   const results = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
-    return MUSCLES.filter((m) => m.name.toLowerCase().includes(q) || m.common.toLowerCase().includes(q) || REGION_LABELS[m.region].toLowerCase().includes(q)).slice(0, 12);
+    return MUSCLES.filter((m) => m.name.toLowerCase().includes(q) || m.common.toLowerCase().includes(q) || REGION_LABELS[m.region].toLowerCase().includes(q)).slice(0, 10);
   }, [search]);
 
+  const stat = muscle ? ms.byId[muscle.id] : null;
+  const heatStatus = muscle ? heat.colors[muscle.id] : null;
+  const muscleExercises = useMemo(() => muscle ? exercisesForMuscle(muscle.id).filter((x) => x.role === 'primary').slice(0, 12) : [], [muscle]);
+  const history = useMemo(() => {
+    if (!muscle) return [];
+    return [...s.sessions].filter((x) => x.status !== 'abandoned' && x.exercises.some((e) => {
+      const d = EXERCISE_BY_ID[e.exerciseId];
+      return d && e.sets.some((st) => st.done) && [...d.primary, ...d.secondary].some((m) => m === muscle.id);
+    })).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 5);
+  }, [muscle, s.sessions]);
+  const strengthRows = useMemo(() => {
+    if (!muscle) return [];
+    return Object.values(strength).filter((st) => {
+      const d = EXERCISE_BY_ID[st.exerciseId];
+      return d && [...d.primary, ...d.secondary].includes(muscle.id);
+    }).sort((a, b) => b.totalVolume - a.totalVolume).slice(0, 4);
+  }, [muscle, strength]);
+
   const selectMuscle = (id: string | null, groupKey: string | null = null, partKey: string | null = null) => {
-    setSelected(id);
-    setSelectedGroupKey(groupKey);
-    setSelectedPartKey(partKey);
-    if (id) {
-      const m = MUSCLE_BY_ID[id];
-      if (m) {
-        if (mode === 'skeleton' || mode === 'joints') setMode('muscles');
-      }
-      setPanelOpen(true);
-      setDetailsOpen(false);
-      setExerciseListOpen(false);
-    } else if (groupKey) {
-      if (mode === 'skeleton' || mode === 'joints') setMode('muscles');
-      setPanelOpen(true);
-      setDetailsOpen(false);
-      setExerciseListOpen(false);
-    } else {
-      setPanelOpen(false);
-    }
+    setSelected(id); setSelectedGroupKey(groupKey); setSelectedPartKey(partKey);
   };
-
   const switchGender = (g: 'male' | 'female') => {
-    setGender(g);
-    setShowSoftTissue(false);
-    setSelected(null);
-    setSelectedGroupKey(null);
-    setSelectedPartKey(null);
-    setDemo(false);
-    if (p) setState({ profile: { ...p, anatomyModel: g } });
+    setGender(g); setSelected(null); setSelectedGroupKey(null); setSelectedPartKey(null);
+    if (p) void saveProfile({ anatomyModel: g }).catch(() => undefined);
   };
-
-  const toggleDemo = () => {
-    setDemo((current) => {
-      const next = !current;
-      if (next) {
-        if (selected || selectedGroupKey) setMode('isolation');
-      } else if (mode === 'isolation') {
-        setMode('muscles');
-      }
-      return next;
-    });
-  };
-
-  const exercises = muscle ? exercisesForMuscle(muscle.id) : [];
-  const primaryEx = exercises.filter((e) => e.role === 'primary');
-  const secondaryEx = exercises.filter((e) => e.role === 'secondary');
-  const stabEx = exercises.filter((e) => e.role === 'stabilizer');
+  const lockPro = (label: string) => (
+    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-steel"><Icon name="lock" size={11} /> {label} is Pro</span>
+  );
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-3 pb-6 pt-3">
-      <div className="mb-2 flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold uppercase tracking-wide text-bone">Anatomy</h1>
-          <p className="text-[11px] text-steel">{visualizationAvailable ? 'Tap a muscle or search for a STRIVE muscle record. Drag to rotate; pinch or scroll to zoom.' : 'Search for a muscle to read about its function and linked exercises.'}</p>
-        </div>
-        <div className="flex rounded-lg border border-line bg-carbon p-0.5">
-          <button className={`rounded-md px-3 py-1.5 text-xs font-semibold ${gender === 'male' ? 'bg-lime text-ink' : 'text-silver'}`} onClick={() => switchGender('male')}>Male</button>
-          <button className={`rounded-md px-3 py-1.5 text-xs font-semibold ${gender === 'female' ? 'bg-lime text-ink' : 'text-silver'}`} onClick={() => switchGender('female')}>Female</button>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader title="3D Anatomy & Heatmap" sub="Explore the male and female muscular anatomy. Select a muscle for your own training history, or switch to a heatmap to see coverage from real workout records."
+        action={<div className="flex gap-1.5"><Btn variant={gender === 'male' ? 'primary' : 'outline'} className="px-3 py-2 text-xs" onClick={() => switchGender('male')}>Male</Btn><Btn variant={gender === 'female' ? 'primary' : 'outline'} className="px-3 py-2 text-xs" onClick={() => switchGender('female')}>Female</Btn></div>} />
 
-      <div className="grid gap-3 md:grid-cols-[1fr_340px]">
-        <div>
-          <div className="relative">
-            <AnatomyViewer
-              gender={gender}
-              selected={selected}
-              selectedGroups={selectedGroups}
-              selectedPartKey={selectedPartKey}
-              onSelect={selectMuscle}
-              mode={mode}
-              showSkeleton={showSkeleton}
-              showSoftTissue={showSoftTissue}
-              showDeep={showDeep}
-              naturalColors={naturalColors}
-              demo={demo}
-              opacity={opacity}
-              discomfortIds={discomfortIds}
-              heightClass="h-[52vh] min-h-[330px] md:h-[70vh]"
-            />
-            {muscle && !panelOpen && (
-              <button onClick={() => setPanelOpen(true)} className="absolute bottom-8 left-2 right-2 rounded-lg border border-lime/40 bg-graphite/95 px-3 py-2 text-left">
-                <p className="text-[10px] uppercase tracking-wide text-lime">{REGION_LABELS[muscle.region]}</p>
-                <p className="text-sm font-semibold text-bone">{muscle.name}</p>
-              </button>
-            )}
+      <Card className="p-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="no-scrollbar flex gap-1 overflow-x-auto">
+            {HEATMAP_MODES.map((m) => {
+              const locked = m.id !== 'explore' && !isPro();
+              return (
+                <button key={m.id} onClick={() => { setHeatMode(m.id); if (m.id !== 'explore') setLegendOpen(true); }} aria-pressed={heatMode === m.id}
+                  className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${heatMode === m.id ? 'bg-lime text-ink' : 'bg-carbon text-silver'}`}>
+                  {locked && <Icon name="lock" size={11} />}{m.label}
+                </button>
+              );
+            })}
           </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {visualizationAvailable && <>
-              <button className="rounded-md border border-line bg-graphite px-3 py-1.5 text-xs font-semibold text-bone" onClick={() => setModeOpen(true)}>
-                View: {MODES.find((m) => m.id === mode)?.label}
-              </button>
-              <button className="rounded-md border border-line bg-graphite px-3 py-1.5 text-xs font-semibold text-bone" onClick={() => setLayerOpen(true)}>Layers</button>
-            </>}
-            {muscle && visualizationAvailable && (
-              <Chip active={mode === 'isolation'} onClick={() => setMode(mode === 'isolation' ? 'muscles' : 'isolation')}>Isolate {muscle.common}</Chip>
-            )}
-            {visualizationAvailable && (
-              <Chip active={demo} onClick={toggleDemo}>3D demo</Chip>
-            )}
-            {discomfortIds.length > 0 && <span className="ml-auto flex items-center gap-1 text-[10px] text-steel"><span className="inline-block h-2 w-2 rounded-full bg-[#B96363]" />Reported discomfort area</span>}
+          {heat.legend.length > 0 && <button className="text-[11px] font-semibold text-lime" onClick={() => setLegendOpen(true)}>Colour legend</button>}
+        </div>
+        {heatMode !== 'explore' && !isPro() ? (
+          <div className="rounded-xl border border-lime/30 bg-lime/5 p-4 text-center">
+            <p className="font-display text-lg font-bold uppercase tracking-wide">3D training heatmaps are part of STRIVE Pro</p>
+            <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-silver">See weekly and monthly muscle coverage, frequency, volume, neglected muscles, strength trends and estimated recovery directly on the 3D model. Anatomy exploration and muscle details stay free.</p>
+            <Btn className="mt-3" onClick={() => go('subscription')}>See Pro plans</Btn>
           </div>
+        ) : (
+          <p className="text-[11px] leading-relaxed text-steel">{heat.hint} {heatMode !== 'explore' && 'All colours are calculated from your saved workout records and your plan.'}</p>
+        )}
+        <AnatomyViewer
+          gender={gender}
+          selected={selected}
+          selectedGroups={selectedGroups}
+          selectedPartKey={selectedPartKey}
+          onSelect={(id, group, part) => selectMuscle(id, group, part ?? null)}
+          mode={anatomyMode}
+          showDeep={showDeep}
+          naturalColors={naturalColors}
+          demo={demo}
+          showSoftTissue={gender === 'female' && showSoftTissue}
+          heatColors={heatMode !== 'explore' && isPro() ? heatColors : null}
+          discomfortIds={heatMode === 'explore' ? discomfortIds : []}
+          heightClass="h-[52vh] min-h-[340px] lg:h-[62vh]"
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {ANATOMY_MODES.map((m) => <Chip key={m.id} active={anatomyMode === m.id} onClick={() => setAnatomyMode(m.id)}>{m.label}</Chip>)}
+          <span className="mx-1 h-4 w-px bg-line" />
+          <Chip active={showDeep} onClick={() => setShowDeep((v) => !v)}>Deep layer</Chip>
+          {gender === 'female' && <Chip active={showSoftTissue} onClick={() => setShowSoftTissue((v) => !v)}>Breast tissue</Chip>}
+          <Chip active={naturalColors} onClick={() => setNaturalColors((v) => !v)}>Natural colours</Chip>
+          <Chip active={demo} onClick={() => { setDemo((v) => { if (!v && (selected || selectedGroupKey)) setAnatomyMode('isolation'); else if (v && anatomyMode === 'isolation') setAnatomyMode('combined'); return !v; }); }}>Turntable</Chip>
+        </div>
+      </Card>
 
-          <div className="mt-2">
-            <label className="relative block">
-              <span className="sr-only">Search muscles</span>
-              <input value={search} onChange={(e) => { setSearch(e.target.value); setShowList(true); }} onFocus={() => setShowList(true)}
-                placeholder="Search muscles (for example: biceps, soleus, rotator cuff)"
-                className="w-full rounded-lg border border-line bg-carbon px-3 py-2.5 text-sm text-bone placeholder-steel" />
-            </label>
-            {showList && search.trim() && (
-              <div className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-line bg-graphite">
-                {results.length === 0 && <p className="px-3 py-2 text-xs text-steel">No muscle matches “{search}”.</p>}
-                {results.map((m) => (
-                  <button key={m.id} className="flex w-full items-center justify-between px-3 py-2 text-left active:bg-charcoal" onClick={() => { selectMuscle(m.id); setShowList(false); setSearch(''); }}>
-                    <span className="text-xs text-bone">{m.name}{m.layer === 'deep' ? <span className="ml-1 text-[10px] text-steel">deep</span> : null}</span>
-                    <span className="text-[10px] text-steel">{REGION_LABELS[m.region]}</span>
-                  </button>
-                ))}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-steel">Find a muscle</p>
+          <div className="flex items-center gap-2 rounded-xl border border-line bg-carbon px-3">
+            <Icon name="search" size={15} className="text-steel" />
+            <input className="w-full bg-transparent py-2 text-sm outline-none placeholder:text-steel" placeholder="Chest, lats, quadriceps…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search muscles" />
+          </div>
+          {results.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {results.map((m) => (
+                <button key={m.id} className="flex w-full items-center justify-between rounded-lg bg-carbon px-2.5 py-1.5 text-left" onClick={() => { setSelected(m.id); setSelectedGroupKey(null); setSelectedPartKey(null); setSearch(''); }}>
+                  <span className="text-xs font-semibold">{m.common}</span><span className="text-[10px] text-steel">{REGION_LABELS[m.region]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="mt-3 mb-1.5 text-xs font-semibold uppercase tracking-wide text-steel">Heatmap legend</p>
+          {heat.legend.length === 0
+            ? <p className="text-[11px] text-steel">Choose a heatmap mode above to colour muscles by training status. Switch to Explore for natural muscle colours.</p>
+            : <ul className="space-y-1.5">{heat.legend.map((l, i) => (
+              <li key={i} className="flex items-start gap-2 text-[11px] text-silver"><span className="mt-0.5 h-3 w-3 shrink-0 rounded-sm" style={{ background: l.color }} />{l.label}</li>
+            ))}</ul>}
+          {heatMode === 'recovery' && <p className="mt-2 text-[10px] text-steel">Recovery colours are estimates from time since training and sets done. They are not a medical measurement.</p>}
+        </Card>
+
+        <Card className="lg:col-span-2">
+          {!muscle && !selectedGroupKey && (
+            <div className="flex h-full flex-col items-center justify-center py-8 text-center">
+              <Icon name="anatomy" size={30} className="text-steel" />
+              <p className="mt-2 font-display text-xl font-bold uppercase tracking-wide">Select a muscle on the model</p>
+              <p className="mt-1 max-w-md text-xs leading-relaxed text-steel">Tap a muscle or use the search. You will see its function, your weekly frequency, recorded sets, strength progression, estimated recovery, exercises that train it and your last sessions. {selectedPartName && `Selected part: ${selectedPartName}.`}</p>
+            </div>
+          )}
+          {muscle && stat && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-lime">{REGION_LABELS[muscle.region]}</p>
+                  <h2 className="font-display text-3xl font-extrabold uppercase tracking-wide">{muscle.common}</h2>
+                  <p className="text-xs text-steel">{muscle.name} · {muscle.layer} layer{muscle.bilateral ? ' · both sides' : ''}{selectedPartName ? ` · part: ${selectedPartName}` : ''}</p>
+                </div>
+                {heatStatus && <span className="flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-semibold"><span className="h-2.5 w-2.5 rounded-full" style={{ background: HEAT_COLORS[heatStatus] }} />{heatMode.replace('-', ' ')}</span>}
               </div>
-            )}
-          </div>
-          {visualizationAvailable && <div className="mt-2"><Notice>{gender === 'male'
-            ? 'Male muscular anatomy: 362 separately meshed muscles (203 superficial, 159 deep) with the study\u2019s colour separation and a separate skeleton. Tap any muscle to focus it.'
-            : 'Female muscular anatomy: separately meshed female-proportioned muscles (203 superficial, 159 deep) with the study\u2019s colour separation. Breast tissue is a separate soft-tissue layer, not muscle.'}</Notice></div>}
-          {!visualizationAvailable && <div className="mt-2"><Notice>The {gender} 3D model is not installed. Search and select a muscle below to read about it and open its linked exercises.</Notice></div>}
-        </div>
+              {heat.legend.length > 0 && (
+                <Notice tone={heatStatus === 'neglected' ? 'warn' : heatStatus === 'onTarget' ? 'success' : 'info'}>
+                  <strong>Why this colour:</strong> {stat.reason}
+                </Notice>
+              )}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <Stat label="Effective sets (7d)" value={`${stat.effective}`} sub={`Target ${stat.target}`} tone={stat.status === 'onTarget' ? 'good' : stat.status === 'neglected' ? 'bad' : stat.status === 'above' ? 'warn' : undefined} />
+                <Stat label="Training days (7d)" value={`${stat.frequency}`} sub="Different days trained" />
+                <Stat label="Direct / indirect" value={`${stat.direct} / ${stat.indirect}`} sub="Sets (direct = 1.0, indirect = 0.5)" />
+                <Stat label="Volume (7d)" value={`${stat.volume.toLocaleString('en-IN')} kg`} sub="Load × reps for this muscle" />
+                <Stat label="Last trained" value={stat.lastTrained ? `${Math.round((stat.hoursSince ?? 0))}h ago` : 'Never'} sub={stat.lastTrained ? dayKey(stat.lastTrained) : 'No recorded sets'} />
+                <Stat label="Est. recovery" value={`${stat.recoveryPct}%`} sub="Estimate only, not a medical value" tone={stat.recoveryPct >= 80 ? 'good' : stat.recoveryPct >= 45 ? 'warn' : 'bad'} />
+                <Stat label="vs previous 7d" value={stat.trendPct === null ? '—' : `${stat.trendPct > 0 ? '+' : ''}${stat.trendPct}%`} sub={`${stat.prevEffective} effective sets before`} />
+                <Stat label="In your plan" value={stat.planned ? 'Yes' : 'No'} sub={stat.planned ? 'Planned directly' : 'Not a direct plan target'} />
+              </div>
+              <div className="rounded-xl bg-carbon p-3">
+                <p className="text-xs font-semibold text-bone">{muscle.common}</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-silver">{muscle.simple}</p>
+                <div className="mt-2 grid gap-2 text-[11px] text-steel sm:grid-cols-2">
+                  <p><span className="font-semibold text-silver">Origin:</span> {muscle.origin}</p>
+                  <p><span className="font-semibold text-silver">Insertion:</span> {muscle.insertion}</p>
+                  <p><span className="font-semibold text-silver">Main actions:</span> {muscle.actions.join('; ')}</p>
+                  <p><span className="font-semibold text-silver">Works with:</span> {muscle.synergists.map((x) => x.replace(/_/g, ' ')).join(', ') || '—'}</p>
+                </div>
+                <p className="mt-2 text-[11px] text-silver"><span className="font-semibold">In daily life:</span> {muscle.everyday}</p>
+              </div>
 
-        {/* Desktop side panel */}
-        <div className="hidden md:block">
-          <Card className="sticky top-3 max-h-[80vh] overflow-y-auto">
-            {muscle ? <MusclePanel muscle={muscle} selectedPartName={selectedPartName} depth={depth} setDepth={setDepth} visualizationAvailable={visualizationAvailable} mappedGroups={mappedGroups} mappedMuscles={mappedMuscles} onSelectMapped={(id) => selectMuscle(id)} exercises={{ primaryEx, secondaryEx, stabEx, total: exercises.length }}
-              openExercise={openExercise} onIsolate={() => setMode(mode === 'isolation' ? 'muscles' : 'isolation')} isolated={mode === 'isolation'} />
-              : selectedStructure ? <GroupPanel structure={selectedStructure} selectedPartName={selectedPartName} muscles={activeGroupMuscles} onSelectMuscle={(id) => selectMuscle(id, selectedStructure.key)} />
-              : <div className="py-8 text-center">
-                  <p className="font-display text-xl font-bold uppercase text-silver">Select a muscle</p>
-                  <p className="mt-2 text-xs leading-relaxed text-steel">{visualizationAvailable ? `Tap the model or use search to choose any of the ${MUSCLES.length} muscles in the STRIVE registry.` : `Search the ${MUSCLES.length} muscles in the STRIVE registry to read about function and linked exercises.`} You will see what it does and which exercises train it.</p>
-                </div>}
-          </Card>
-        </div>
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-steel">Exercises for {muscle.common}</p>
+                {muscleExercises.length === 0 ? <p className="text-xs text-steel">No primary exercise is linked to this muscle yet. Nearby muscles cover related movements.</p> : (
+                  <div className="grid gap-1.5 sm:grid-cols-2">{muscleExercises.map(({ exercise }) => (
+                    <button key={exercise.id} onClick={() => go(`exercise/${exercise.id}`)} className="flex items-center justify-between rounded-lg bg-carbon px-2.5 py-2 text-left hover:bg-charcoal">
+                      <div><p className="text-xs font-semibold">{exercise.name}</p><p className="text-[10px] text-steel">{exercise.setsReps} · {exercise.equipment.join(', ')}</p></div>
+                      <Icon name="right" size={14} className="text-steel" />
+                    </button>
+                  ))}</div>
+                )}
+              </div>
+
+              {strengthRows.length > 0 && (
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-steel">Strength progression on these exercises</p>
+                  <div className="space-y-1.5">{strengthRows.map((st) => (
+                    <button key={st.exerciseId} onClick={() => go(`exercise/${st.exerciseId}`)} className="flex w-full items-center justify-between rounded-lg bg-carbon px-2.5 py-2 text-left">
+                      <span className="text-xs font-semibold">{EXERCISE_BY_ID[st.exerciseId]?.name}</span>
+                      <span className="tnum text-[11px] text-silver">{st.firstE1rm} → {st.bestE1rm} kg e1RM <span className={(st.changePct ?? 0) > 0 ? 'text-success' : 'text-steel'}>({st.changePct !== null ? `${st.changePct > 0 ? '+' : ''}${st.changePct}%` : '—'})</span></span>
+                    </button>
+                  ))}</div>
+                </div>
+              )}
+
+              <div>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-steel">Your recent training for {muscle.common}</p>
+                {history.length === 0 ? <p className="text-xs text-steel">No saved sets for this muscle yet.</p> : (
+                  <div className="space-y-1.5">{history.map((h) => (
+                    <div key={h.id} className="rounded-lg bg-carbon px-2.5 py-2">
+                      <div className="flex justify-between"><span className="text-xs font-semibold">{h.name}</span><span className="text-[10px] text-steel">{dayKey(h.startedAt)}</span></div>
+                      <p className="text-[11px] text-steel">{h.exercises.filter((e) => { const d = EXERCISE_BY_ID[e.exerciseId]; return d && [...d.primary, ...d.secondary].includes(muscle.id) && e.sets.some((x) => x.done); }).map((e) => `${EXERCISE_BY_ID[e.exerciseId]?.name} (${e.sets.filter((x) => x.done).length} sets)`).join(' · ')}</p>
+                    </div>
+                  ))}</div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Btn variant="outline" className="px-3 py-2 text-xs" onClick={() => go('muscle-intel')}>Muscle intelligence</Btn>
+                <Btn variant="subtle" className="px-3 py-2 text-xs" onClick={() => go('coach')}>Get a coach suggestion</Btn>
+                {stat.status === 'neglected' && <Badge tone="bad">Neglected</Badge>}
+              </div>
+            </div>
+          )}
+          {selectedGroupKey && !muscle && (
+            <div>
+              <p className="text-xs text-steel">Selected region</p>
+              <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide">{selectedPartName ?? selectedGroupKey.replace(/_/g, ' ')}</h2>
+              <p className="mt-1 text-xs text-silver">This region is not linked to a single STRIVE muscle record. Use the search to pick one of its muscles: {selectedGroupKey.replace(/_/g, ' ')}.</p>
+            </div>
+          )}
+        </Card>
       </div>
 
-      {/* Mobile bottom sheet */}
-      <Sheet open={!!(muscle || selectedStructure) && panelOpen} onClose={() => setPanelOpen(false)} title={muscle?.name ?? selectedStructure?.label}>
-        {muscle && <MusclePanel muscle={muscle} selectedPartName={selectedPartName} depth={depth} setDepth={setDepth} visualizationAvailable={visualizationAvailable} mappedGroups={mappedGroups} mappedMuscles={mappedMuscles} onSelectMapped={(id) => selectMuscle(id)} exercises={{ primaryEx, secondaryEx, stabEx, total: exercises.length }}
-          openExercise={(id) => { setPanelOpen(false); openExercise(id); }} onIsolate={() => { setMode(mode === 'isolation' ? 'muscles' : 'isolation'); setPanelOpen(false); }} isolated={mode === 'isolation'} />}
-        {!muscle && selectedStructure && <GroupPanel structure={selectedStructure} selectedPartName={selectedPartName} muscles={activeGroupMuscles} onSelectMuscle={(id) => selectMuscle(id, selectedStructure.key)} />}
-      </Sheet>
-
-      <Sheet open={modeOpen} onClose={() => setModeOpen(false)} title="Viewing mode">
-        <div className="space-y-2">
-          {MODES.map((m) => (
-            <button key={m.id} onClick={() => { setMode(m.id); setModeOpen(false); }}
-              className={`w-full rounded-lg border px-3 py-2.5 text-left ${mode === m.id ? 'border-lime bg-lime/10' : 'border-line bg-carbon'}`}>
-              <p className="text-sm font-semibold text-bone">{m.label}{m.id === 'isolation' && !selected && !selectedGroupKey ? ' (select a group first)' : ''}</p>
-              <p className="text-[11px] leading-snug text-steel">{m.hint}</p>
-            </button>
-          ))}
-        </div>
-        <p className="mt-3 text-[11px] text-steel">Muscles and skeleton come from the exported reference anatomy study for the selected gender. Breast soft tissue comes from the licensed female body model.</p>
-      </Sheet>
-
-      <Sheet open={layerOpen} onClose={() => setLayerOpen(false)} title="Layers">
-        <div className="space-y-2.5">
-          <Toggle label="Show skeleton with muscles" on={showSkeleton} set={setShowSkeleton} />
-          <Toggle label="Deep muscles (159 deep parts)" on={showDeep} set={setShowDeep} />
-          <Toggle label="Natural muscle colour" on={naturalColors} set={setNaturalColors} />
-          {gender === 'female' && <Toggle label="Breast tissue (soft tissue, not muscle)" on={showSoftTissue} set={setShowSoftTissue} />}
-          <div>
-            <p className="mb-1 text-xs text-silver">Muscle opacity: {Math.round(opacity * 100)}%</p>
-            <input type="range" min={20} max={100} value={Math.round(opacity * 100)} onChange={(e) => setOpacity(Number(e.target.value) / 100)} className="w-full accent-[#C8F04B]" />
-          </div>
-          <Notice>Turn off deep muscles or switch to natural colour to study the superficial layer. Turn on 3D demo to rotate the selected muscle so you can see it from all sides.</Notice>
-        </div>
-      </Sheet>
-    </div>
-  );
-}
-
-function Toggle({ label, on, set }: { label: string; on: boolean; set: (b: boolean) => void }) {
-  return (
-    <button onClick={() => set(!on)} className="flex w-full items-center justify-between rounded-lg border border-line bg-carbon px-3 py-2.5 text-left">
-      <span className="text-sm text-bone">{label}</span>
-      <span className={`relative h-6 w-11 rounded-full ${on ? 'bg-lime' : 'bg-charcoal'}`}>
-        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
-      </span>
-    </button>
-  );
-}
-
-function MusclePanel({
-  muscle, selectedPartName, depth, setDepth, exercises, openExercise, onIsolate, isolated, visualizationAvailable,
-  mappedGroups, mappedMuscles, onSelectMapped,
-}: {
-  muscle: Muscle; depth: 'beginner' | 'advanced'; setDepth: (d: 'beginner' | 'advanced') => void;
-  selectedPartName: string | null;
-  mappedGroups: AnatomyStructure[]; mappedMuscles: Muscle[]; onSelectMapped: (id: string) => void;
-  exercises: { primaryEx: { exercise: import('../types').Exercise }[]; secondaryEx: { exercise: import('../types').Exercise }[]; stabEx: { exercise: import('../types').Exercise }[]; total: number };
-  openExercise: (id: string) => void; onIsolate: () => void; isolated: boolean;
-  visualizationAvailable: boolean;
-}) {
-  const [tab, setTab] = useState<'about' | 'exercises' | 'details'>('about');
-  const [term, setTerm] = useState<string | null>(null);
-  const ex = exercises;
-
-  return (
-    <div>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-lime">{REGION_LABELS[muscle.region]} · {muscle.group} · {muscle.layer === 'deep' ? 'Deep layer' : 'Superficial layer'}</p>
-      <h2 className="mt-0.5 font-display text-2xl font-bold uppercase text-bone">{muscle.name}</h2>
-      <p className="text-xs text-steel">Common name: {muscle.common}{muscle.bilateral ? ' · both sides' : ''}</p>
-      {selectedPartName && <p className="mt-1 text-[11px] text-lime">Selected anatomical part: {selectedPartName}</p>}
-
-      {visualizationAvailable && <details className="mt-2 rounded-lg border border-line bg-carbon px-3 py-2">
-        <summary className="cursor-pointer text-xs font-semibold text-bone">3D mesh coverage</summary>
-        {mappedGroups.length > 0 ? <>
-          <p className="mt-2 text-[11px] leading-relaxed text-silver">The detailed anatomy layer contains separately selectable muscle parts. This STRIVE record also maps to the broader regions {mappedGroups.map((group) => group.label).join('; ')}.</p>
-          {mappedMuscles.length > 1 && <div className="mt-2 flex flex-wrap gap-1.5">
-            {mappedMuscles.map((entry) => <button key={entry.id} className={`rounded-full border px-2 py-1 text-[10px] ${entry.id === muscle.id ? 'border-lime text-lime' : 'border-line text-silver'}`} onClick={() => onSelectMapped(entry.id)}>{entry.name}</button>)}
-          </div>}
-        </> : <p className="mt-2 text-[11px] text-silver">This STRIVE registry record has no direct mesh mapping in the bundled 3D model.</p>}
-      </details>}
-
-      <div className="mt-3 flex rounded-lg border border-line bg-carbon p-0.5">
-        {(['about', 'exercises', 'details'] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold capitalize ${tab === t ? 'bg-lime text-ink' : 'text-silver'}`}>
-            {t === 'about' ? 'About' : t === 'exercises' ? `Exercises (${ex.total})` : 'Details'}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'about' && (
-        <div className="mt-3 space-y-3">
-          <div className="flex gap-1.5">
-            <button onClick={() => setDepth('beginner')} className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${depth === 'beginner' ? 'bg-charcoal text-bone' : 'text-steel'}`}>Beginner</button>
-            <button onClick={() => setDepth(depth === 'advanced' ? 'beginner' : 'advanced')} className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${depth === 'advanced' ? 'bg-charcoal text-bone' : 'text-steel'}`}>Advanced</button>
-          </div>
-          <p className="text-sm leading-relaxed text-bone">{muscle.simple}</p>
-          {depth === 'advanced' && (
-            <p className="text-xs leading-relaxed text-silver">
-              <span className="font-semibold text-bone">Primary actions: </span>{muscle.actions.join('; ')}.{' '}
-              <span className="font-semibold text-bone">Joints crossed: </span>{muscle.joints.join(', ')}.
-              {muscle.innervation ? <><br /><span className="font-semibold text-bone">Nerve supply: </span>{muscle.innervation}.</> : null}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-1.5">
-            {['Flexion', 'Extension', 'Abduction', 'Adduction', 'Supination', 'Pronation'].map((t) => (
-              <button key={t} className="rounded-full border border-line px-2.5 py-1 text-[10px] text-silver underline-offset-2 hover:text-lime" onClick={() => setTerm(term === t ? null : t)}>{t}</button>
-            ))}
-          </div>
-          {term && <p className="rounded-lg bg-carbon px-3 py-2 text-xs leading-relaxed text-silver"><span className="font-semibold text-lime">{term}: </span>{TERMS[term]}</p>}
-          <Btn className="w-full" onClick={() => setTab('exercises')}>Show exercises for {muscle.common}</Btn>
-          <div className="flex gap-2">
-            {visualizationAvailable && <Btn variant="outline" className="flex-1" onClick={onIsolate}>{isolated ? 'Restore full body' : 'Isolate muscle'}</Btn>}
-            <Btn variant="subtle" className="flex-1" onClick={() => setTab('details')}>Detailed anatomy</Btn>
-          </div>
-        </div>
+      {s.recovery.length > 0 && (
+        <p className="text-[11px] text-steel">Recovery note: your latest self-reported recovery score is {recoveryScore([...s.recovery].sort((a, b) => b.date.localeCompare(a.date))[0]) ?? '—'}/100 (estimate from sleep, soreness and fatigue). Recent workout load is calculated separately per muscle.</p>
       )}
 
-      {tab === 'exercises' && (
-        <div className="mt-3 space-y-3">
-          {ex.total === 0 && <Notice>This muscle has no direct gym exercise in the catalogue. It still works during other movements. See the Details tab for where it is involved.</Notice>}
-          {ex.primaryEx.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#659477]">Main target</p>
-              <ExList items={ex.primaryEx} openExercise={openExercise} />
-            </div>
-          )}
-          {ex.secondaryEx.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#6687A3]">Secondary role</p>
-              <ExList items={ex.secondaryEx} openExercise={openExercise} />
-            </div>
-          )}
-          {ex.stabEx.length > 0 && (
-            <div>
-              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#B39A62]">Stabilising role</p>
-              <ExList items={ex.stabEx} openExercise={openExercise} />
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2 pt-1 text-[10px] text-steel">
-            <span className="flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-[#4F9568]" />Main target</span>
-            <span className="flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-[#6687A3]" />Secondary</span>
-            <span className="flex items-center gap-1"><i className="inline-block h-2 w-2 rounded-full bg-[#B39A62]" />Stabiliser</span>
-          </div>
-        </div>
-      )}
-
-      {tab === 'details' && (
-        <div className="mt-3 space-y-3 text-xs leading-relaxed text-silver">
-          <p><span className="font-semibold text-bone">Origin: </span>{muscle.origin}</p>
-          <p><span className="font-semibold text-bone">Insertion: </span>{muscle.insertion}</p>
-          <div><p className="font-semibold text-bone">Actions</p><ul className="mt-1 list-disc space-y-0.5 pl-4">{muscle.actions.map((a) => <li key={a}>{a}</li>)}</ul></div>
-          <p><span className="font-semibold text-bone">Joints: </span>{muscle.joints.join(', ')}</p>
-          {muscle.innervation && <p><span className="font-semibold text-bone">Nerve supply: </span>{muscle.innervation}</p>}
-          <p><span className="font-semibold text-bone">Works with: </span>{muscle.synergists.map((x) => MUSCLE_BY_ID[x]?.name ?? x).join(', ')}</p>
-          <p><span className="font-semibold text-bone">Opposite to: </span>{muscle.antagonists.map((x) => MUSCLE_BY_ID[x]?.name ?? x).join(', ')}</p>
-          <p><span className="font-semibold text-bone">In daily life: </span>{muscle.everyday}</p>
-          <div><p className="font-semibold text-bone">Training notes</p><ul className="mt-1 list-disc space-y-0.5 pl-4">{muscle.mistakes.map((a) => <li key={a}>{a}</li>)}</ul></div>
-          <Notice>Anatomy text is general education. It is not medical advice and is not a diagnosis. Check with a qualified professional for personal health questions.</Notice>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function GroupPanel({ structure, muscles, onSelectMuscle, selectedPartName }: { structure: AnatomyStructure; muscles: Muscle[]; onSelectMuscle: (id: string) => void; selectedPartName: string | null }) {
-  return (
-    <div>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-lime">Selectable source mesh</p>
-      <h2 className="mt-0.5 font-display text-2xl font-bold uppercase text-bone">{structure.label}</h2>
-      {selectedPartName
-        ? <p className="mt-2 text-sm leading-relaxed text-silver">Selected part: <span className="font-semibold text-bone">{selectedPartName}</span></p>
-        : <p className="mt-2 text-sm leading-relaxed text-silver">Choose an individually separated muscle part in this region to see its mapped STRIVE record.</p>}
-      <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-steel">Mapped STRIVE records</p>
-      {muscles.length > 0 ? <div className="mt-2 space-y-1.5">
-        {muscles.map((muscle) => <button key={muscle.id} onClick={() => onSelectMuscle(muscle.id)} className="flex w-full items-center justify-between rounded-lg border border-line bg-carbon px-3 py-2 text-left active:bg-charcoal">
-          <span><span className="block text-xs font-semibold text-bone">{muscle.name}</span><span className="block text-[10px] text-steel">{muscle.common}</span></span>
-          <span className="text-[10px] text-lime">Open record →</span>
-        </button>)}
-      </div> : <Notice>No individual STRIVE muscle record is mapped to this source group yet.</Notice>}
-    </div>
-  );
-}
-
-function ExList({ items, openExercise }: { items: { exercise: import('../types').Exercise }[]; openExercise: (id: string) => void }) {
-  return (
-    <div className="space-y-1.5">
-      {items.map(({ exercise }) => (
-        <button key={exercise.id} onClick={() => openExercise(exercise.id)} className="flex w-full items-center justify-between rounded-lg border border-line bg-carbon px-3 py-2 text-left active:bg-charcoal">
-          <span>
-            <span className="block text-xs font-semibold text-bone">{exercise.name}</span>
-            <span className="block text-[10px] text-steel">{exercise.category === 'compound' ? 'Compound' : exercise.category === 'isolation' ? 'Isolation' : exercise.category} · {exercise.equipment.join(', ')}</span>
-          </span>
-          <span className="text-[10px] text-lime">View →</span>
-        </button>
-      ))}
+      <Sheet open={legendOpen} onClose={() => setLegendOpen(false)} title="Heatmap colour legend">
+        <p className="mb-3 text-xs text-steel">{heat.hint}</p>
+        <ul className="space-y-2">{heat.legend.map((l, i) => (
+          <li key={i} className="flex items-center gap-3 rounded-xl bg-carbon px-3 py-2 text-xs text-silver"><span className="h-5 w-5 shrink-0 rounded-md" style={{ background: l.color }} />{l.label}</li>
+        ))}</ul>
+        <p className="mt-3 text-[11px] leading-relaxed text-steel">Colours use your saved workouts, your plan and your profile targets. Targets scale with your experience, goal and muscle size. A high number of sets is not automatically labelled overtraining.</p>
+        <div className="mt-3 flex justify-end"><Btn onClick={() => setLegendOpen(false)}>Close</Btn></div>
+      </Sheet>
     </div>
   );
 }

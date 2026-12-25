@@ -1,202 +1,165 @@
 import { useMemo, useState } from 'react';
-import type { Exercise } from '../types';
-import AnatomyViewer from '../components/AnatomyViewer';
-import ExerciseViewer from '../components/ExerciseViewer';
-import { Btn, Card, Notice, SectionTitle, Sheet, Stat } from '../components/ui';
-import { EXERCISE_BY_ID, expandMuscle } from '../data/metadata';
-import { MUSCLE_BY_ID } from '../data/muscles';
-import { ANATOMY_MODEL_ASSETS } from '../data/visualAssets';
-import { isFlagged } from '../lib/fitness';
-import { setState, uid, useApp } from '../lib/store';
+import type { Go } from '../App';
+import { Badge, Btn, Card, Empty, Icon, LineChart, SectionTitle, Stat } from '../components/ui';
+import { EXERCISE_BY_ID, EXERCISES, SAFE_ALTERNATIVES, expandMuscle } from '../data/metadata';
+import { hasEquipment } from '../lib/fitness';
+import { MUSCLES } from '../data/muscles';
+import { buildStrength, dayKey, weeklyBestSeries } from '../lib/analytics';
+import { formatWeight } from '../lib/fitness';
+import { lessonsForExercise } from '../lib/academy';
+import { useApp } from '../lib/store';
 
-export default function ExerciseDetailScreen({ id, onBack }: { id: string; onBack: () => void }) {
+type Range = 'week' | 'month' | 'quarter' | 'year' | 'all';
+
+export default function ExerciseDetailScreen({ id, go }: { id: string; go: Go }) {
   const s = useApp();
-  const p = s.profile;
-  const anatomyAvailable = ANATOMY_MODEL_ASSETS[p?.anatomyModel ?? 'male'].assetStatus !== 'missing';
-  const ex = EXERCISE_BY_ID[id];
-  const [showActivation, setShowActivation] = useState(false);
-  const [model, setModel] = useState<'male' | 'female'>(p?.anatomyModel ?? 'male');
-  const [addOpen, setAddOpen] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const def = EXERCISE_BY_ID[id];
+  const units = s.profile?.units ?? 'metric';
+  const [range, setRange] = useState<Range>('month');
+  const strength = useMemo(() => buildStrength(s.sessions)[id] ?? null, [s.sessions, id]);
+  const lessons = lessonsForExercise(id);
 
-  const saved = s.savedExercises.includes(id);
-  if (!ex) {
-    return <div className="p-6"><Notice tone="error">This exercise could not be found in the catalogue.</Notice><Btn className="mt-3" onClick={onBack}>Back</Btn></div>;
+  const alternatives = useMemo(() => {
+    if (!def) return [];
+    const eq = s.profile?.equipment?.length ? s.profile.equipment : ['bodyweight' as const];
+    const primary = new Set(def.primary.flatMap((m) => expandMuscle(m)));
+    const list = EXERCISES.filter((e) => e.id !== id && e.category !== 'cardio' && hasEquipment(e, eq) && e.primary.some((m) => expandMuscle(m).some((x) => primary.has(x)))).slice(0, 6);
+    const safe = (s.profile?.limitations ?? []).flatMap((l) => SAFE_ALTERNATIVES[l] ?? []).map((x) => EXERCISE_BY_ID[x]).filter(Boolean).slice(0, 4);
+    return Array.from(new Map([...list, ...safe, ...(def.substitution ? [EXERCISE_BY_ID[def.substitution]].filter(Boolean) : [])].map((e) => [e.id, e])).values()).slice(0, 6);
+  }, [def, id, s.profile?.equipment, s.profile?.limitations]);
+  if (!def) {
+    return <Empty title="Exercise not found" text="This exercise is not in the library." action={<Btn onClick={() => go('exercises')}>Back to library</Btn>} />;
   }
-  const flagged = p ? isFlagged(ex, p.limitations) : false;
-  const flagLimitations = p ? p.limitations.filter((l) => [...ex.primary, ...ex.secondary].some((m) => expandMuscle(m).some((x) => (LIMPLEX[l] ?? []).includes(x)))) : [];
 
-  const toggleSave = () => {
-    setState((st) => ({ savedExercises: st.savedExercises.includes(id) ? st.savedExercises.filter((x) => x !== id) : [...st.savedExercises, id] }));
-    setMsg(saved ? 'Removed from saved exercises.' : 'Saved to your exercises.');
-  };
-
-  const startSingle = () => {
-    setState({
-      activeSession: {
-        id: uid('sess'), name: ex.name, startedAt: new Date().toISOString(),
-        exercises: [{ exerciseId: id, sets: [{ weightKg: 0, reps: parseReps(ex.setsReps), done: false }, { weightKg: 0, reps: parseReps(ex.setsReps), done: false }, { weightKg: 0, reps: parseReps(ex.setsReps), done: false }] }],
-      },
-    });
-    setMsg('Single-exercise session created. Open Train to start it.');
-  };
+  const points = useMemo(() => {
+    if (!strength) return [];
+    const now = new Date();
+    const days = range === 'week' ? 7 : range === 'month' ? 30 : range === 'quarter' ? 90 : range === 'year' ? 365 : 3650;
+    const cutoff = dayKey(new Date(now.getTime() - days * 86400000));
+    return strength.points.filter((p) => p.date >= cutoff).map((p) => ({ label: p.date.slice(5), value: p.bestE1rm }));
+  }, [strength, range]);
+  const weightPoints = useMemo(() => {
+    if (!strength) return [];
+    const now = new Date();
+    const days = range === 'week' ? 7 : range === 'month' ? 30 : range === 'quarter' ? 90 : range === 'year' ? 365 : 3650;
+    const cutoff = dayKey(new Date(now.getTime() - days * 86400000));
+    return strength.points.filter((p) => p.date >= cutoff).map((p) => ({ label: p.date.slice(5), value: p.topWeightKg }));
+  }, [strength, range]);
+  const weekly = useMemo(() => strength ? weeklyBestSeries(strength).map((w) => ({ label: w.label, value: w.e1rm, volume: w.volume })) : [], [strength]);
+  const nextSession = useMemo(() => s.program?.days.some((d) => d.exercises.some((e) => e.exerciseId === id)) ?? false, [s.program, id]);
 
   return (
-    <div className="safe-top mx-auto w-full max-w-2xl px-4 pb-10 pt-3">
-      <button className="mb-2 text-xs text-steel" onClick={onBack}>← Back</button>
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-lime">{ex.category} · {ex.difficulty === 1 ? 'Beginner' : ex.difficulty === 2 ? 'Intermediate' : 'Advanced'}</p>
-      <h1 className="font-display text-3xl font-bold uppercase leading-tight tracking-wide text-bone">{ex.name}</h1>
-      <p className="mt-1 text-xs text-steel">{ex.equipment.map((e) => e.replace('-', ' ')).join(' · ')} · {ex.location.join(', ')}</p>
-      {flagged && (
-        <div className="mt-2"><Notice tone="warn">Possible caution for your reported area ({flagLimitations.join(', ')}). STRIVE does not diagnose. Use a comfortable range, reduce the load, or choose an alternative. Stop for sharp or worsening pain and ask a doctor or physiotherapist.</Notice></div>
-      )}
-
-      <div className="mt-3">
-        <ExerciseViewer exercise={ex} gender={model} />
-        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] text-steel">
-          <span>Model:</span>
-          {(['male', 'female'] as const).map((g) => (
-            <button key={g} className={`rounded-md border px-2 py-1 text-[10px] font-semibold ${model === g ? 'border-lime text-lime' : 'border-line bg-graphite text-silver'}`} onClick={() => setModel(g)}>
-              {g === 'male' ? 'Male' : 'Female'}
-            </button>
-          ))}
-          <span className="ml-auto">Switch the model without leaving this page.</span>
+    <div className="space-y-4">
+      <button onClick={() => go('exercises')} className="text-xs font-semibold text-lime">← Exercise library</button>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-lime">{def.category} · {def.pattern.replace(/_/g, ' ')}</p>
+          <h1 className="font-display text-4xl font-extrabold uppercase tracking-wide">{def.name}</h1>
+          {def.alt?.length ? <p className="text-xs text-steel">Also called: {def.alt.join(', ')}</p> : null}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Badge>{def.difficulty === 1 ? 'Beginner' : def.difficulty === 2 ? 'Intermediate' : 'Advanced'}</Badge>
+            <Badge>{def.equipment.join(', ')}</Badge>
+            <Badge>{def.location.join(' / ')}</Badge>
+            {nextSession ? <Badge tone="pro">In your plan</Badge> : null}
+          </div>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-steel">Recommended</p>
+          <p className="font-semibold">{def.setsReps}</p>
+          <p className="text-[11px] text-steel">Rest {def.rest}</p>
         </div>
       </div>
 
-      <div className="mt-4 space-y-4">
-        <Card>
-          <p className="text-sm leading-relaxed text-silver">{ex.description}</p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <Stat label="Suggested sets & reps" value={ex.setsReps} />
-            <Stat label="Rest between sets" value={ex.rest} />
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="space-y-4 lg:col-span-2">
+          <Card>
+            <SectionTitle>How to do it</SectionTitle>
+            <ol className="space-y-2 text-sm leading-relaxed text-silver">
+              <li><span className="mr-1 font-bold text-lime">1.</span>{def.description}</li>
+              <li><span className="mr-1 font-bold text-lime">2.</span><span className="font-semibold text-bone">Setup:</span> {def.setup}</li>
+              <li><span className="mr-1 font-bold text-lime">3.</span><span className="font-semibold text-bone">Execution:</span> {def.execution}</li>
+              <li><span className="mr-1 font-bold text-lime">4.</span><span className="font-semibold text-bone">Breathing:</span> {def.breathing}</li>
+            </ol>
+          </Card>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Card>
+              <SectionTitle>Common mistakes</SectionTitle>
+              <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed text-silver">{def.mistakes.map((m, i) => <li key={i}>{m}</li>)}</ul>
+            </Card>
+            <Card>
+              <SectionTitle>Safety</SectionTitle>
+              <p className="text-xs leading-relaxed text-silver">{def.safety}</p>
+              {def.beginnerAlt && <p className="mt-2 text-[11px] text-steel"><span className="font-semibold text-silver">Easier option:</span> {def.beginnerAlt}</p>}
+              {def.advancedAlt && <p className="mt-1 text-[11px] text-steel"><span className="font-semibold text-silver">Harder option:</span> {def.advancedAlt}</p>}
+              <p className="mt-2 text-[11px] text-warn">Stop if you feel sharp pain, joint pain or numbness. Get advice from a health professional if pain continues.</p>
+            </Card>
           </div>
-        </Card>
-
-        <Card>
-          <SectionTitle action={anatomyAvailable ? <button className="text-xs text-lime" onClick={() => setShowActivation((x) => !x)}>{showActivation ? 'Hide' : 'Show'} muscle view</button> : undefined}>Muscles worked</SectionTitle>
-          <div className="space-y-1.5 text-xs">
-            <MuscleLine label="Main target" color="#4F9568" ids={ex.primary} />
-            <MuscleLine label="Secondary" color="#6687A3" ids={ex.secondary} />
-            {ex.stabilizers && ex.stabilizers.length > 0 && <MuscleLine label="Stabilisers" color="#B39A62" ids={ex.stabilizers} />}
-          </div>
-          {showActivation && anatomyAvailable && (
-            <div className="mt-3">
-              <AnatomyViewer gender={p?.anatomyModel ?? 'male'} selected={null} onSelect={() => undefined} mode="muscles" showSoftTissue={false}
-                activation={{ primary: ex.primary, secondary: ex.secondary, stabilizers: ex.stabilizers ?? [] }} heightClass="h-64" />
-              <p className="mt-1 text-[10px] text-steel">Illustrative muscle emphasis for this exercise, not measured muscle activity (EMG).</p>
+          <Card>
+            <SectionTitle>Muscles worked</SectionTitle>
+            <div className="flex flex-wrap gap-1.5">
+              {def.primary.map((m) => <button key={m} onClick={() => go('anatomy')} className="rounded-full border border-lime/40 bg-lime/10 px-2.5 py-1 text-[11px] font-semibold text-lime">{MUSCLES.find((x) => x.id === m)?.common ?? m.replace(/_/g, ' ')} · primary</button>)}
+              {def.secondary.map((m) => <span key={m} className="rounded-full border border-line bg-carbon px-2.5 py-1 text-[11px] text-silver">{MUSCLES.find((x) => x.id === m)?.common ?? m.replace(/_/g, ' ')} · secondary</span>)}
+              {(def.stabilizers ?? []).map((m) => <span key={m} className="rounded-full border border-line bg-carbon px-2.5 py-1 text-[11px] text-steel">{MUSCLES.find((x) => x.id === m)?.common ?? m.replace(/_/g, ' ')} · stabiliser</span>)}
             </div>
+            <p className="mt-2 text-[11px] text-steel">Primary muscles count 1.0 effective set each, secondary 0.5, stabilisers 0.25. Open the Anatomy tab and pick a muscle to see its heatmap status.</p>
+          </Card>
+          {lessons.length > 0 && (
+            <Card>
+              <SectionTitle>Learn more</SectionTitle>
+              <div className="flex flex-wrap gap-2">{lessons.map((l) => <button key={l.id} onClick={() => go('academy')} className="rounded-lg bg-carbon px-3 py-2 text-xs font-semibold text-silver hover:text-bone">{l.title} →</button>)}</div>
+            </Card>
           )}
-          {!anatomyAvailable && <p className="mt-3 text-[11px] text-steel">A mapped 3D anatomy model is not installed yet, so the visual muscle overlay is unavailable.</p>}
-        </Card>
-
-        <Card>
-          <SectionTitle>Step by step</SectionTitle>
-          <ol className="space-y-2.5">
-            {ex.phases.map((ph, i) => (
-              <li key={i} className="flex gap-2.5">
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-charcoal text-[10px] font-bold text-lime">{i + 1}</span>
-                <span className="text-xs leading-relaxed text-silver">{ph}</span>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-3 space-y-2 text-xs leading-relaxed text-silver">
-            <p><span className="font-semibold text-bone">Setup: </span>{ex.setup}</p>
-            <p><span className="font-semibold text-bone">Execution: </span>{ex.execution}</p>
-            <p><span className="font-semibold text-bone">Breathing: </span>{ex.breathing}</p>
-          </div>
-          <details className="mt-3 rounded-lg border border-line bg-carbon px-3 py-2">
-            <summary className="cursor-pointer text-xs font-semibold text-bone">Common mistakes</summary>
-            <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-silver">{ex.mistakes.map((m) => <li key={m}>{m}</li>)}</ul>
-          </details>
-          <details className="mt-2 rounded-lg border border-line bg-carbon px-3 py-2">
-            <summary className="cursor-pointer text-xs font-semibold text-bone">Safety notes</summary>
-            <p className="mt-2 text-xs leading-relaxed text-silver">{ex.safety}</p>
-          </details>
-          <details className="mt-2 rounded-lg border border-line bg-carbon px-3 py-2">
-            <summary className="cursor-pointer text-xs font-semibold text-bone">Variations & alternatives</summary>
-            <div className="mt-2 space-y-1 text-xs text-silver">
-              {ex.beginnerAlt && <p><span className="text-bone">Easier: </span>{ex.beginnerAlt}</p>}
-              {ex.advancedAlt && <p><span className="text-bone">Harder: </span>{ex.advancedAlt}</p>}
-              {ex.substitution && <p><span className="text-bone">Equipment swap: </span>{ex.substitution}</p>}
-              {!ex.beginnerAlt && !ex.advancedAlt && !ex.substitution && <p>No listed variations yet.</p>}
-            </div>
-          </details>
-        </Card>
-
-        <div className="flex flex-wrap gap-2">
-          <Btn className="flex-1" onClick={() => setAddOpen(true)}>Add to workout</Btn>
-          <Btn variant="outline" onClick={toggleSave}>{saved ? 'Saved ✓' : 'Save exercise'}</Btn>
         </div>
-        {msg && <p className="text-xs text-lime">{msg}</p>}
-        {flagged && p && (
-          <Notice>Gentler options for your reported area are available. Try: {ex.beginnerAlt ?? ex.substitution ?? 'a machine or seated version'}.</Notice>
-        )}
+
+        <div className="space-y-4">
+          <Card>
+            <SectionTitle>Your performance</SectionTitle>
+            {!strength ? (
+              <Empty title="No history yet" text="Save a workout with this exercise to track weight, reps, volume and estimated 1-rep max here. Your plan includes it." />
+            ) : (
+              <>
+                <div className="mb-3 flex flex-wrap gap-1">{([['week', '1W'], ['month', '1M'], ['quarter', '3M'], ['year', '1Y'], ['all', 'All']] as [Range, string][]).map(([r, l]) => (
+                  <button key={r} onClick={() => setRange(r)} aria-pressed={range === r} className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold ${range === r ? 'bg-lime text-ink' : 'bg-carbon text-silver'}`}>{l}</button>
+                ))}</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Stat label="Starting weight" value={formatWeight(strength.firstWeightKg ?? undefined, units)} sub="Top set, first session" />
+                  <Stat label="Current working" value={formatWeight(strength.currentWeightKg ?? undefined, units)} sub="Top set, latest session" />
+                  <Stat label="Highest weight" value={formatWeight(strength.highestWeightKg ?? undefined, units)} sub="Recorded top set" />
+                  <Stat label="Best e1RM" value={formatWeight(strength.bestE1rm ?? undefined, units)} sub="Epley estimate: weight × (1 + reps ÷ 30)" />
+                  <Stat label="Improvement" value={strength.changePct !== null ? `${strength.changePct > 0 ? '+' : ''}${strength.changePct}%` : '—'} sub="Best e1RM vs first session" tone={(strength.changePct ?? 0) > 0 ? 'good' : undefined} />
+                  <Stat label="Total" value={`${strength.totalSets} sets`} sub={`${strength.totalVolume.toLocaleString('en-IN')} kg volume · ${strength.sessionCount} sessions`} />
+                </div>
+                <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-steel">Estimated 1-rep max</p>
+                <LineChart points={points} unit="kg e1RM" ariaLabel={`${def.name} estimated 1RM over ${range}`} />
+                <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-steel">Top set weight</p>
+                <LineChart points={weightPoints} color="#5F9A78" unit="kg" ariaLabel={`${def.name} top set weight over ${range}`} />
+                <p className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-steel">Last 12 weeks (best e1RM)</p>
+                <LineChart points={weekly.map((w) => ({ label: w.label, value: w.value }))} color="#D2A545" height={120} unit="kg e1RM" />
+                {strength.plateau && <p className="mt-2 rounded-lg bg-warn/10 px-2.5 py-2 text-[11px] text-warn">Your best e1RM has not improved for 3 or more sessions. This is a plateau. Open the Coach for a suggested change.</p>}
+                <p className="mt-2 text-[10px] leading-relaxed text-steel">A higher weight is not proof of more strength unless reps, effort and exercise conditions are similar. Bodyweight exercises use added load (0 = bodyweight). Compare dumbbell weight per hand with other dumbbell work only.</p>
+              </>
+            )}
+          </Card>
+          {strength && (
+            <Card>
+              <SectionTitle>Session notes</SectionTitle>
+              {strength.recent.filter((r) => r.note).length === 0 ? <p className="text-xs text-steel">No notes for this exercise yet. Add notes when you finish a workout.</p> : (
+                <div className="space-y-2">{strength.recent.filter((r) => r.note).map((r, i) => (
+                  <div key={i} className="rounded-lg bg-carbon px-2.5 py-2"><p className="text-[10px] text-steel">{r.date} · {r.sets.map((x) => `${x.weightKg}×${x.reps}`).join(', ')}</p><p className="text-xs text-silver">{r.note}</p></div>
+                ))}</div>
+              )}
+            </Card>
+          )}
+          <Card>
+            <SectionTitle>Alternatives</SectionTitle>
+            <div className="space-y-1.5">{alternatives.length === 0 ? <p className="text-xs text-steel">No close alternative found for your equipment.</p> : alternatives.map((e) => (
+              <button key={e.id} onClick={() => go(`exercise/${e.id}`)} className="flex w-full items-center justify-between rounded-lg bg-carbon px-2.5 py-2 text-left">
+                <div><p className="text-xs font-semibold">{e.name}</p><p className="text-[10px] text-steel">{e.setsReps} · {e.equipment.join(', ')}</p></div><Icon name="right" size={14} className="text-steel" />
+              </button>
+            ))}</div>
+          </Card>
+        </div>
       </div>
-
-      <Sheet open={addOpen} onClose={() => setAddOpen(false)} title="Add to workout">
-        <div className="space-y-2">
-          <Btn variant="outline" className="w-full" onClick={() => { startSingle(); setAddOpen(false); }}>Start a single-exercise session</Btn>
-          <p className="pt-2 text-[11px] font-semibold uppercase tracking-wide text-steel">Custom workouts</p>
-          {s.customWorkouts.length === 0 && <p className="text-xs text-steel">No custom workouts yet. Create one in Train → Custom.</p>}
-          {s.customWorkouts.map((w) => (
-            <button key={w.id} className="w-full rounded-lg border border-line bg-carbon px-3 py-2 text-left text-xs text-bone" onClick={() => { addToCustom(w.id, id); setAddOpen(false); setMsg(`Added to ${w.name}.`); }}>
-              {w.name} <span className="text-steel">({w.exercises.length} exercises)</span>
-            </button>
-          ))}
-          {s.program?.days.map((d) => (
-            <button key={d.id} className="w-full rounded-lg border border-line bg-carbon px-3 py-2 text-left text-xs text-bone" onClick={() => { addToProgramDay(d.id, id); setAddOpen(false); setMsg(`Added to ${d.name}.`); }}>
-              Program day: {d.name} <span className="text-steel">({d.exercises.length})</span>
-            </button>
-          ))}
-        </div>
-      </Sheet>
     </div>
-  );
-}
-
-const LIMPLEX: Record<string, string[]> = {
-  shoulder: ['deltoid_anterior', 'deltoid_lateral', 'deltoid_posterior', 'supraspinatus', 'infraspinatus', 'pectoralis_major'],
-  elbow: ['biceps_brachii', 'brachialis', 'triceps_brachii', 'brachioradialis'],
-  wrist: ['forearm_flexors', 'forearm_extensors', 'brachioradialis'],
-  neck: ['sternocleidomastoid', 'levator_scapulae', 'trapezius'],
-  'upper-back': ['rhomboid_major', 'trapezius', 'latissimus_dorsi'],
-  'lower-back': ['erector_spinae', 'quadratus_lumborum', 'gluteus_maximus', 'biceps_femoris'],
-  hip: ['iliopsoas', 'gluteus_medius', 'gluteus_maximus', 'hip_adductors', 'piriformis'],
-  knee: ['rectus_femoris', 'vastus_lateralis', 'vastus_medialis', 'vastus_intermedius', 'biceps_femoris', 'semitendinosus', 'semimembranosus', 'gastrocnemius_medial'],
-  ankle: ['gastrocnemius_medial', 'gastrocnemius_lateral', 'soleus', 'tibialis_anterior'],
-};
-
-function parseReps(setsReps: string): number {
-  const m = setsReps.match(/(\d+)\s*[–-]\s*(\d+)/);
-  if (m) return Math.round((Number(m[1]) + Number(m[2])) / 2);
-  return 10;
-}
-
-function addToCustom(workoutId: string, exerciseId: string) {
-  setState((st) => ({
-    customWorkouts: st.customWorkouts.map((w) => w.id === workoutId ? { ...w, exercises: [...w.exercises, { exerciseId, sets: 3, reps: '8–12', restSec: 90 }] } : w),
-  }));
-}
-
-function addToProgramDay(dayId: string, exerciseId: string) {
-  setState((st) => {
-    if (!st.program) return {};
-    return { program: { ...st.program, days: st.program.days.map((d) => d.id === dayId ? { ...d, exercises: [...d.exercises, { exerciseId, sets: 3, reps: '8–12', restSec: 90 }] } : d) } };
-  });
-}
-
-function MuscleLine({ label, color, ids }: { label: string; color: string; ids: string[] }) {
-  const names = useMemo(() => {
-    const set = new Set<string>();
-    ids.forEach((m) => expandMuscle(m).forEach((x) => set.add(MUSCLE_BY_ID[x]?.name ?? x)));
-    return Array.from(set);
-  }, [ids]);
-  if (names.length === 0) return null;
-  return (
-    <p className="flex gap-2">
-      <span className="mt-1 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
-      <span><span className="font-semibold text-bone">{label}: </span><span className="text-silver">{names.join(', ')}</span></span>
-    </p>
   );
 }

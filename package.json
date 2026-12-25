@@ -4,7 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "node scripts/dev-all.mjs",
+    "dev:web": "vite --host 127.0.0.1",
+    "dev:api": "node scripts/run-bun.mjs scripts/dev-api.mjs 8787 ./.dev-strive.db",
+    "test": "node scripts/run-bun.mjs test tests",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "validate": "node scripts/run-bun.mjs scripts/validate.ts",

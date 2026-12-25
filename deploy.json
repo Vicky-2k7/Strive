@@ -1,7 +1,13 @@
 {
   "entrypoint": "worker.mjs",
   "compatibilityDate": "2026-12-23",
-  "modules": [{ "name": "worker.mjs", "type": "esm", "path": "worker.mjs" }],
+  "modules": [
+    { "name": "worker.mjs", "type": "esm", "path": "worker.mjs" },
+    { "name": "src/server/api.mjs", "type": "esm", "path": "src/server/api.mjs" },
+    { "name": "src/server/schema.mjs", "type": "esm", "path": "src/server/schema.mjs" },
+    { "name": "src/server/seed.mjs", "type": "esm", "path": "src/server/seed.mjs" },
+    { "name": "src/server/clientdata.mjs", "type": "esm", "path": "src/server/clientdata.mjs" }
+  ],
   "assetsDirectory": "dist-deploy",
   "spa": true
 }

@@ -5,7 +5,6 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { ANATOMY_STRUCTURES, ATTRIBUTION, jointAnchor, type AnatomyStructure } from 'open-anatomy-3d';
 import { BODY_JOURNEY_ATTRIBUTION, detailedPartInfoByName } from '../lib/detailedAnatomy';
-import { shapeBreastGeometry } from '../lib/breastShape';
 import { REFERENCE_ANATOMY_ATTRIBUTION } from '../data/visualAssets';
 import {
   ANATOMY_MODEL_ASSETS,
@@ -40,6 +39,8 @@ interface Props {
   activation?: ActivationInfo | null;
   discomfortIds?: string[];
   heightClass?: string;
+  /** Optional heatmap colours by muscle id (hex). Null hides the heatmap. */
+  heatColors?: Record<string, string> | null;
 }
 
 type StructureType = 'muscle' | 'bone' | 'soft-tissue' | 'surface' | 'joint-bone';
@@ -67,7 +68,7 @@ interface Runtime {
 
 const DEEP_MUSCLES = new Set<string>(muscleLayers.deep as string[]);
 const SKIN_COLOR = '#b6a396';
-const SOFT_TISSUE_COLOR = '#c9a36b';
+const SOFT_TISSUE_COLOR = '#c6a36b';
 const BONE_COLOR = '#d9d3c1';
 const BASE_BONE_COLOR = '#cfd3d6';
 const NATURAL_MUSCLE_COLOR = '#a55c52';
@@ -153,7 +154,7 @@ function originalColor(mesh: THREE.Mesh, fallback: string): THREE.Color {
 export default function AnatomyViewer({
   gender, selected, selectedGroups = [], onSelect, selectedPartKey = null, mode, showSkeleton = false,
   showSoftTissue = false, showDeep = true, naturalColors = false, demo = false, opacity = 1, activation = null, discomfortIds = [],
-  heightClass = 'h-[55vh] min-h-[320px]',
+  heightClass = 'h-[55vh] min-h-[320px]', heatColors = null,
 }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<Runtime | null>(null);
@@ -267,7 +268,7 @@ export default function AnatomyViewer({
             meshes.push(mesh);
           } else if ((structure.key === 'breast_l' || structure.key === 'breast_r') && !softGltf) {
             // Fallback only: the round base-model breast meshes are hidden when the study contour layer is present.
-            prepareMesh(mesh, { structureKey: structure.key, type: 'soft-tissue', mappedMuscleIds: [] }, new THREE.Color(SOFT_TISSUE_COLOR), 0.9);
+            prepareMesh(mesh, { structureKey: structure.key, type: 'soft-tissue', mappedMuscleIds: [] }, new THREE.Color(SOFT_TISSUE_COLOR), 0.8);
             meshes.push(mesh);
           } else if (structure.system === 'skeleton') {
             prepareMesh(mesh, { structureKey: structure.key, type: 'joint-bone', mappedMuscleIds: [] }, new THREE.Color(BASE_BONE_COLOR), 0.78);
@@ -306,22 +307,20 @@ export default function AnatomyViewer({
           meshes.push(mesh);
         });
 
-        // Female breast soft tissue from the study surface meshes. Neutral colour, never highlighted as muscle.
+        // Female breast tissue (Breast_Tissue_Left / Breast_Tissue_Right): a separate soft-tissue
+        // layer exported in the same model space as the reference muscles. Never highlighted as muscle.
         if (softGltf) {
           anatomyRoot.add(softGltf.scene);
           softGltf.scene.traverse((node) => {
             const mesh = node as THREE.Mesh;
             if (!mesh.isMesh) return;
-            // Clone the geometry, then reshape it to the broad reference pad that follows the pectoral region.
-            const geometry = mesh.geometry.clone();
-            shapeBreastGeometry(geometry);
-            mesh.geometry = geometry;
-            prepareMesh(mesh, { structureKey: 'breast_soft_tissue', type: 'soft-tissue', mappedMuscleIds: [], partLabel: mesh.name || 'Breast soft tissue' }, new THREE.Color(SOFT_TISSUE_COLOR), 0.9);
+            prepareMesh(mesh, { structureKey: 'breast_soft_tissue', type: 'soft-tissue', mappedMuscleIds: [], partLabel: mesh.name || 'Breast soft tissue' }, new THREE.Color(SOFT_TISSUE_COLOR), 0.8);
             meshes.push(mesh);
           });
         }
 
-        const surfaceBounds = unionBounds([...skinMeshes, ...meshes.filter((mesh) => metadata(mesh).type === 'soft-tissue')]);        if (surfaceBounds.isEmpty()) throw new Error('The body surface mesh is missing from the base model.');
+        const surfaceBounds = unionBounds(skinMeshes);
+        if (surfaceBounds.isEmpty()) throw new Error('The body surface mesh is missing from the base model.');
         normalizeGroup(baseRoot, surfaceBounds);
         const anatomyBounds = unionBounds([...muscleMeshes, ...boneMeshes]);
         if (anatomyBounds.isEmpty()) throw new Error('The reference anatomy meshes are empty.');
@@ -498,6 +497,8 @@ export default function AnatomyViewer({
         if (mode === 'xray' && isMuscle) value.opacity = Math.min(value.opacity, 0.23);
         if ((selected || selectedPartKey) && isMuscle && !selectedMesh) value.opacity = Math.min(value.opacity, 0.28);
         if (mode === 'isolation' && !selectedMesh) value.opacity = 0;
+        const heatColor = heatColors && isMuscle && mode !== 'skeleton' && mode !== 'joints' ? info.mappedMuscleIds.map((id) => heatColors[id]).find(Boolean) ?? null : null;
+        if (heatColor) { value.color?.set(heatColor); value.emissive?.set(heatColor); value.emissiveIntensity = 0.08; }
         if (selectedMesh && isMuscle) { value.color?.set('#659477'); value.emissive?.set('#397052'); value.emissiveIntensity = 0.24; }
         else if (activeColor && isMuscle) { value.color?.set(activeColor); value.emissive?.set(activeColor); value.emissiveIntensity = 0.1; }
         else if (info.mappedMuscleIds.some((id) => discomfort.has(id)) && !activation && isMuscle) { value.color?.set('#B96363'); value.emissive?.set('#5a2424'); value.emissiveIntensity = 0.12; }
@@ -507,7 +508,7 @@ export default function AnatomyViewer({
       }
     }
     for (const marker of runtime.jointMarkers) marker.visible = mode === 'joints';
-  }, [selected, selectedGroups, selectedPartKey, mode, showSkeleton, showSoftTissue, showDeep, naturalColors, opacity, activation, discomfortIds, ready]);
+  }, [selected, selectedGroups, selectedPartKey, mode, showSkeleton, showSoftTissue, showDeep, naturalColors, opacity, activation, discomfortIds, heatColors, ready]);
 
   useEffect(() => {
     if (runtimeRef.current) runtimeRef.current.demo = demo;

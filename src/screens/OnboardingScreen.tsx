@@ -1,295 +1,167 @@
-import { useMemo } from 'react';
+import { useState } from 'react';
 import type { Equipment, Experience, Profile } from '../types';
-import { Btn, Chip, Field, inputCls, Notice, SectionTitle, Stat } from '../components/ui';
-import {
-  EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATIONS, SKIP_REASONS,
-} from '../data/metadata';
-import { calcMetrics, cmToFeetIn, feetInToCm, generateProgram, kgToLb, lbToKg } from '../lib/fitness';
-import { emptyProfile, setState, useApp } from '../lib/store';
+import { Btn, Chip, Field, Notice, ProgressBar, inputCls } from '../components/ui';
+import { EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATIONS } from '../data/metadata';
+import { generateProgram } from '../lib/fitness';
+import { DIET_PREFERENCES, COOKING_OPTIONS, RESTRICTIONS } from '../lib/nutrition';
+import { WEEKDAY_NAMES } from '../lib/analytics';
+import { ApiError, savePlan, saveProfile, toast, useApp, isPro } from '../lib/store';
+import type { Go } from '../App';
 
-const STEP_TITLES = [
-  'About you', 'Experience', 'Your goal', 'Where you train', 'Your week', 'Injuries & limits', 'Discipline profile', 'Your STRIVE profile',
-];
+const DEFAULT_PROFILE: Profile = {
+  name: '', age: null, gender: null, anatomyModel: 'male', heightCm: null, weightKg: null, targetWeightKg: null, units: 'metric',
+  experience: 'never', primaryGoal: 'muscle-gain', secondaryGoals: [], environment: 'gym', equipment: ['bodyweight', 'dumbbell', 'barbell', 'cable', 'machine', 'bench'],
+  daysPerWeek: 6, sessionMinutes: 60, preferredDays: [0, 1, 2, 3, 4, 5], preferredTime: 'evening', limitations: [],
+  dietPreference: 'nonveg', foodRestrictions: [], nutritionBudgetInr: 3000, cookingEquipment: 'induction', hostelMeals: false, gymPreference: 'gym', onboarded: false,
+};
 
-export default function OnboardingScreen({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
-  const state = useApp();
-  const p: Profile = state.profile ?? emptyProfile();
-  const step = Math.min(7, state.onboardStep);
+export default function OnboardingScreen({ go }: { go: Go }) {
+  const s = useApp();
+  const editing = !!s.profile?.onboarded;
+  const [p, setP] = useState<Profile>(() => ({ ...DEFAULT_PROFILE, name: s.user?.name ?? '', ...(s.profile ?? {}) }));
+  const [step, setStep] = useState(editing ? 0 : 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = <K extends keyof Profile>(k: K, v: Profile[K]) => setP((cur) => ({ ...cur, [k]: v }));
+  const toggle = <T,>(list: T[], v: T): T[] => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
-  const update = (patch: Partial<Profile>) => setState({ profile: { ...p, ...patch } });
-  const go = (n: number) => setState({ onboardStep: Math.max(0, Math.min(7, n)), profile: p });
-
-  const toggleArr = <T,>(arr: T[], v: T): T[] => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
-
-  const metrics = useMemo(() => calcMetrics(p), [p]);
-
-  const finish = () => {
-    const profile: Profile = { ...p, name: p.name.trim() || state.user?.name || 'Athlete' };
-    setState({ profile, onboardDone: true, onboardStep: 0, program: generateProgram(profile) });
-    onDone();
+  const finish = async (skip: boolean) => {
+    setBusy(true); setError(null);
+    try {
+      const base: Profile = skip ? { ...DEFAULT_PROFILE, name: s.user?.name ?? '', onboarded: true } : { ...p, name: p.name.trim() || s.user?.name || s.user?.username || 'Athlete' };
+      if (skip) {
+        // Default profile: 6 days, muscle gain, no limitations; workload is scaled to the user's experience.
+        base.daysPerWeek = 6; base.primaryGoal = 'muscle-gain'; base.limitations = []; base.preferredDays = [0, 1, 2, 3, 4, 5];
+      }
+      const saved = await saveProfile(base);
+      void saved;
+      const profileForPlan = { ...base };
+      const plan = generateProgram(profileForPlan);
+      await savePlan(plan);
+      toast(skip ? 'Default plan ready. You can change everything in Settings.' : 'Your personalised plan is ready.');
+      go('home');
+    } catch (err) {
+      setError(err instanceof ApiError || err instanceof Error ? err.message : 'Could not save your profile.');
+    } finally { setBusy(false); }
   };
 
-  const skipStep = () => {
-    // Fill sensible defaults for the current step.
-    if (step === 0) update({ name: p.name || 'Athlete' });
-    if (step === 1) update({ experience: p.experience ?? 'never' });
-    if (step === 2) update({ primaryGoal: p.primaryGoal || 'muscle-gain' });
-    if (step === 3 && p.equipment.length === 0) update({ equipment: ['bodyweight'] });
-    go(step + 1);
-  };
-
-  const expDetails: Record<Experience, string> = {
-    never: 'You will see simple explanations, easier exercises and fewer sets.',
-    under6m: 'You will get beginner-friendly cues and a steady progression.',
-    '6to12m': 'You know the basics. You will get more exercise variety and volume.',
-    '1to2y': 'You can handle more volume and more technical lifts.',
-    '2to5y': 'You will get stronger setup cues and advanced options.',
-    '5plus': 'You will get deeper details and advanced variations.',
-  };
+  const steps = ['About you', 'Your goal', 'Training', 'Health & food', 'Review'];
+  const total = steps.length;
 
   return (
-    <div className="safe-top mx-auto flex min-h-full w-full max-w-lg flex-col px-4 pb-28 pt-4">
-      <div className="mb-3 flex items-center">
-        <img src="/strive-logo.webp" alt="STRIVE" className="h-12 w-12 rounded-md object-cover" />
-        <p className="ml-3 font-display text-sm font-bold uppercase tracking-widest text-bone">No More Excuses.</p>
+    <div className="mx-auto max-w-2xl px-4 py-6">
+      <div className="mb-4 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-lime">STRIVE setup</p>
+          <h1 className="font-display text-3xl font-extrabold uppercase tracking-wide">{editing ? 'Edit your profile' : 'Build your fitness profile'}</h1>
+        </div>
+        {!editing && <Btn variant="ghost" onClick={() => void finish(true)} disabled={busy}>Skip →</Btn>}
       </div>
-      <div className="mb-4 flex items-center justify-between">
-        <button className="text-xs text-steel" onClick={() => (step > 0 ? go(step - 1) : onCancel?.())}>← Back</button>
-        <span className="text-[11px] uppercase tracking-wider text-steel">Step {step + 1} of 8</span>
-        <button className="text-xs text-steel underline" onClick={skipStep}>Skip this step</button>
+      <div className="mb-4">
+        <div className="mb-1 flex justify-between text-[11px] text-steel"><span>{steps[step]}</span><span>{step + 1} / {total}</span></div>
+        <ProgressBar value={step + 1} max={total} />
       </div>
-      <div className="mb-5 h-1 w-full overflow-hidden rounded-full bg-graphite">
-        <div className="h-full rounded-full bg-lime transition-all" style={{ width: `${((step + 1) / 8) * 100}%` }} />
-      </div>
-      <h1 className="font-display text-3xl font-bold uppercase tracking-wide text-bone">{STEP_TITLES[step]}</h1>
-
-      <div className="mt-4 flex-1 space-y-4">
+      {step === 0 && !editing && <Notice>Tap Skip to use the default profile: 6 training days per week, muscle gain goal, no limitations. You can change every default later. Your experience level scales the starting workload.</Notice>}
+      {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+      <div className="mt-4 space-y-4 rounded-3xl border border-line bg-graphite p-5">
         {step === 0 && (
           <>
-            <Field label="Name"><input className={inputCls} value={p.name} onChange={(e) => update({ name: e.target.value })} placeholder="What should STRIVE call you?" /></Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Age (optional)"><input className={inputCls} type="number" inputMode="numeric" min={13} max={100} value={p.age ?? ''} onChange={(e) => update({ age: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-              <Field label="Units">
-                <select className={inputCls} value={p.units} onChange={(e) => update({ units: e.target.value as Profile['units'] })}>
-                  <option value="metric">kg / cm</option>
-                  <option value="imperial">lb / ft, in</option>
-                </select>
-              </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Name"><input className={inputCls} value={p.name} onChange={(e) => set('name', e.target.value)} maxLength={60} /></Field>
+              <Field label="Age"><input className={inputCls} type="number" min={13} max={100} value={p.age ?? ''} onChange={(e) => set('age', e.target.value ? Number(e.target.value) : null)} /></Field>
+              <Field label="Height (cm)"><input className={inputCls} type="number" min={100} max={230} value={p.heightCm ?? ''} onChange={(e) => set('heightCm', e.target.value ? Number(e.target.value) : null)} /></Field>
+              <Field label="Body weight (kg)" hint="Private by default."><input className={inputCls} type="number" min={25} max={300} step="0.1" value={p.weightKg ?? ''} onChange={(e) => set('weightKg', e.target.value ? Number(e.target.value) : null)} /></Field>
             </div>
-            <Field label="Sex (used for energy estimates only)">
-              <div className="flex flex-wrap gap-2">
-                {(['male', 'female', 'other'] as const).map((g) => (
-                  <Chip key={g} active={p.gender === g} onClick={() => update({ gender: p.gender === g ? undefined : g })}>{g[0].toUpperCase() + g.slice(1)}</Chip>
-                ))}
-                <Chip active={p.gender === undefined} onClick={() => update({ gender: undefined })}>Prefer not to say</Chip>
-              </div>
-            </Field>
-            <Field label="Anatomy model" hint="This only changes the 3D anatomy model. It does not have to match your sex.">
+            <Field label="Anatomy model preference" hint="This also sets the 3D anatomy model shown in the Anatomy tab. You can switch it there at any time.">
               <div className="flex gap-2">
-                <Chip active={p.anatomyModel === 'male'} onClick={() => update({ anatomyModel: 'male' })}>Male anatomy</Chip>
-                <Chip active={p.anatomyModel === 'female'} onClick={() => update({ anatomyModel: 'female' })}>Female anatomy</Chip>
+                <Chip active={p.anatomyModel === 'male'} onClick={() => { set('anatomyModel', 'male'); if (!p.gender || p.gender === 'other') set('gender', 'male'); }}>Male</Chip>
+                <Chip active={p.anatomyModel === 'female'} onClick={() => { set('anatomyModel', 'female'); if (!p.gender || p.gender === 'other') set('gender', 'female'); }}>Female</Chip>
               </div>
             </Field>
-            {p.units === 'metric' ? (
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Height (cm)"><input className={inputCls} type="number" inputMode="decimal" value={p.heightCm ?? ''} onChange={(e) => update({ heightCm: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-                <Field label="Weight (kg)"><input className={inputCls} type="number" inputMode="decimal" value={p.weightKg ?? ''} onChange={(e) => update({ weightKg: e.target.value ? Number(e.target.value) : undefined })} /></Field>
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-3">
-                <HeightImperial cm={p.heightCm} onChange={(cm) => update({ heightCm: cm })} />
-                <Field label="Weight (lb)"><input className={inputCls} type="number" inputMode="decimal" value={p.weightKg ? Math.round(kgToLb(p.weightKg) * 10) / 10 : ''} onChange={(e) => update({ weightKg: e.target.value ? lbToKg(Number(e.target.value)) : undefined })} /></Field>
-              </div>
-            )}
-            <p className="text-[11px] text-steel">Height and weight are optional. You can add them later. STRIVE will not guess them.</p>
+            <Field label="Units"><div className="flex gap-2"><Chip active={p.units === 'metric'} onClick={() => set('units', 'metric')}>Kilograms / cm</Chip><Chip active={p.units === 'imperial'} onClick={() => set('units', 'imperial')}>Pounds / feet</Chip></div></Field>
+            <p className="text-[11px] text-steel">Age, height, weight and sex are used only for calorie estimates (Mifflin–St Jeor). They stay private and are never shown to friends.</p>
           </>
         )}
-
         {step === 1 && (
           <>
-            <p className="text-sm text-silver">How much training experience do you have?</p>
-            <div className="space-y-2">
-              {EXPERIENCE_ORDER.map((x) => (
-                <button key={x} onClick={() => update({ experience: x })}
-                  className={`w-full rounded-lg border px-3 py-3 text-left text-sm ${p.experience === x ? 'border-lime bg-lime/10 text-bone' : 'border-line bg-carbon text-silver'}`}>
-                  {EXPERIENCE_LABELS[x]}
-                </button>
-              ))}
-            </div>
-            <Notice>{expDetails[p.experience]}</Notice>
+            <Field label="Fitness experience"><select className={inputCls} value={p.experience} onChange={(e) => set('experience', e.target.value as Experience)}>{EXPERIENCE_ORDER.map((x) => <option key={x} value={x}>{EXPERIENCE_LABELS[x]}</option>)}</select></Field>
+            <Field label="Primary goal">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {GOALS.filter((g) => ['muscle-gain', 'fat-loss', 'strength', 'endurance', 'general-fitness', 'recomposition'].includes(g.id)).map((g) => (
+                  <button key={g.id} type="button" onClick={() => set('primaryGoal', g.id)} className={`rounded-xl border px-3 py-2.5 text-left ${p.primaryGoal === g.id ? 'border-lime bg-lime/10' : 'border-line bg-carbon'}`}>
+                    <span className="block text-sm font-semibold">{g.label}</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-steel">{g.why}</span>
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label="Target body weight (kg, optional)" hint="Used for the body weight goal tracker only."><input className={inputCls} type="number" min={30} max={300} step="0.1" value={p.targetWeightKg ?? ''} onChange={(e) => set('targetWeightKg', e.target.value ? Number(e.target.value) : null)} /></Field>
           </>
         )}
-
         {step === 2 && (
           <>
-            <p className="text-sm text-silver">Choose your main goal. Tap a second goal to add it as a secondary goal.</p>
-            <SectionTitle>Primary goal</SectionTitle>
-            <div className="space-y-2">
-              {GOALS.map((g) => (
-                <button key={g.id} onClick={() => update({ primaryGoal: g.id })}
-                  className={`w-full rounded-lg border px-3 py-2.5 text-left ${p.primaryGoal === g.id ? 'border-lime bg-lime/10' : 'border-line bg-carbon'}`}>
-                  <span className="text-sm font-semibold text-bone">{g.label}</span>
-                  {p.primaryGoal === g.id && <span className="mt-1 block text-[11px] leading-snug text-silver">{g.why}</span>}
-                </button>
-              ))}
-            </div>
-            <SectionTitle>Secondary goals (optional)</SectionTitle>
-            <div className="flex flex-wrap gap-2">
-              {GOALS.filter((g) => g.id !== p.primaryGoal).map((g) => (
-                <Chip key={g.id} active={p.secondaryGoals.includes(g.id)} onClick={() => update({ secondaryGoals: toggleArr(p.secondaryGoals, g.id) })}>{g.label}</Chip>
-              ))}
-            </div>
+            <Field label="Where do you train?"><div className="flex gap-2"><Chip active={p.gymPreference === 'gym'} onClick={() => set('gymPreference', 'gym')}>Gym</Chip><Chip active={p.gymPreference === 'home'} onClick={() => set('gymPreference', 'home')}>Home</Chip><Chip active={p.gymPreference === 'both'} onClick={() => set('gymPreference', 'both')}>Both</Chip></div></Field>
+            <Field label="Available equipment" hint="The planner uses only exercises you can do with this equipment.">
+              <div className="flex flex-wrap gap-1.5">{EQUIPMENT_OPTIONS.map((eq) => <Chip key={eq.id} active={p.equipment.includes(eq.id)} onClick={() => set('equipment', toggle<Equipment>(p.equipment, eq.id))}>{eq.label}</Chip>)}</div>
+            </Field>
+            <Field label={`Training days per week: ${p.daysPerWeek}`}>
+              <input type="range" min={1} max={7} value={p.daysPerWeek} onChange={(e) => set('daysPerWeek', Number(e.target.value))} className="w-full accent-[#C6F24E]" aria-label="Training days per week" />
+            </Field>
+            <Field label="Preferred training days" hint="Pick at least as many days as your weekly target. Extra days are filled automatically.">
+              <div className="flex flex-wrap gap-1.5">{WEEKDAY_NAMES.map((d, i) => <Chip key={d} active={p.preferredDays.includes(i)} onClick={() => set('preferredDays', toggle(p.preferredDays, i))}>{d.slice(0, 3)}</Chip>)}</div>
+            </Field>
+            <Field label={`Session length: ${p.sessionMinutes} minutes`}><input type="range" min={20} max={90} step={5} value={p.sessionMinutes} onChange={(e) => set('sessionMinutes', Number(e.target.value))} className="w-full accent-[#C6F24E]" aria-label="Session length" /></Field>
+            {p.experience === 'never' && <Notice tone="info">New lifters get lighter sessions (fewer exercises and sets) even with 5–6 training days, so you can build the habit safely.</Notice>}
           </>
         )}
-
         {step === 3 && (
           <>
-            <Field label="Where do you train?">
-              <select className={inputCls} value={p.environment} onChange={(e) => update({ environment: e.target.value as Profile['environment'] })}>
-                <option value="commercial-gym">Commercial gym</option>
-                <option value="home-gym">Home gym</option>
-                <option value="home-nothing">Home without equipment</option>
-                <option value="outdoor">Outdoor area</option>
-                <option value="mixed">Mixed</option>
-              </select>
+            <Field label="Existing physical limitations" hint="Select any area where you feel discomfort. STRIVE flags exercises that may aggravate it and suggests lower-risk options. This does not replace a medical assessment.">
+              <div className="flex flex-wrap gap-1.5">{LIMITATIONS.map((l) => <Chip key={l.id} active={p.limitations.includes(l.id)} onClick={() => set('limitations', toggle(p.limitations, l.id))}>{l.label}</Chip>)}</div>
             </Field>
-            <SectionTitle>Equipment you can use</SectionTitle>
-            <div className="flex flex-wrap gap-2">
-              <Chip active={p.equipment.length === 0} onClick={() => update({ equipment: [] })}>No equipment</Chip>
-              {EQUIPMENT_OPTIONS.map((eq) => (
-                <Chip key={eq.id} active={p.equipment.includes(eq.id)} onClick={() => update({ equipment: toggleArr(p.equipment, eq.id as Equipment) })}>{eq.label}</Chip>
-              ))}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Dietary preference"><select className={inputCls} value={p.dietPreference} onChange={(e) => set('dietPreference', e.target.value)}>{DIET_PREFERENCES.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select></Field>
+              <Field label="Monthly supplementary food budget (₹)" hint="Estimated budget for food you buy beyond hostel or mess meals."><input className={inputCls} type="number" min={0} max={50000} step={100} value={p.nutritionBudgetInr ?? ''} onChange={(e) => set('nutritionBudgetInr', e.target.value ? Number(e.target.value) : null)} /></Field>
+              <Field label="Cooking equipment"><select className={inputCls} value={p.cookingEquipment} onChange={(e) => set('cookingEquipment', e.target.value)}>{COOKING_OPTIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select></Field>
+              <Field label="Hostel or mess meals"><div className="flex items-center gap-2 pt-1"><Chip active={p.hostelMeals} onClick={() => set('hostelMeals', true)}>Yes</Chip><Chip active={!p.hostelMeals} onClick={() => set('hostelMeals', false)}>No</Chip></div></Field>
             </div>
-            <Notice>Exercise recommendations respect the equipment you select. If you choose no equipment, STRIVE will only suggest bodyweight movements.</Notice>
+            <Field label="Food restrictions"><div className="flex flex-wrap gap-1.5">{RESTRICTIONS.map((r) => <Chip key={r.id} active={p.foodRestrictions.includes(r.id)} onClick={() => set('foodRestrictions', toggle(p.foodRestrictions, r.id))}>{r.label}</Chip>)}</div></Field>
           </>
         )}
-
         {step === 4 && (
-          <>
-            <Field label={`Training days per week: ${p.daysPerWeek}`} hint="A 6-day preference does not mean hard training every day. Beginner sessions stay shorter with fewer sets.">
-              <input type="range" min={1} max={7} value={p.daysPerWeek} onChange={(e) => update({ daysPerWeek: Number(e.target.value) })} className="w-full accent-[#C8F04B]" />
-            </Field>
-            <Field label={`Session length: ${p.sessionMinutes} minutes`}>
-              <input type="range" min={20} max={120} step={5} value={p.sessionMinutes} onChange={(e) => update({ sessionMinutes: Number(e.target.value) })} className="w-full accent-[#C8F04B]" />
-            </Field>
-            <Field label="Preferred training time">
-              <select className={inputCls} value={p.preferredTime} onChange={(e) => update({ preferredTime: e.target.value as Profile['preferredTime'] })}>
-                <option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option><option value="night">Night</option>
-              </select>
-            </Field>
-            <Field label="Cardio you like or can do">
-              <select className={inputCls} value={p.cardioPreference} onChange={(e) => update({ cardioPreference: e.target.value })}>
-                <option value="walking">Treadmill or outdoor walking</option>
-                <option value="running">Running or jogging</option>
-                <option value="cycling">Stationary cycling</option>
-                <option value="mixed">A mix of these</option>
-                <option value="none">I prefer not to do cardio</option>
-              </select>
-            </Field>
-            <Field label="Preferred split">
-              <select className={inputCls} value={p.preferredSplit} onChange={(e) => update({ preferredSplit: e.target.value })}>
-                <option value="auto">Let STRIVE choose</option>
-                <option value="fullbody">Full-body</option>
-                <option value="upper_lower">Upper / Lower</option>
-                <option value="ppl">Push / Pull / Legs</option>
-              </select>
-            </Field>
-            <Notice>Rest days are planned rest, not missed workouts. STRIVE does not count planned rest as a failure.</Notice>
-          </>
+          <div className="space-y-2 text-sm">
+            <h2 className="font-display text-xl font-bold uppercase tracking-wide">Review</h2>
+            <Review label="Name" value={p.name || s.user?.name || '—'} />
+            <Review label="Anatomy model" value={p.anatomyModel} />
+            <Review label="Experience" value={EXPERIENCE_LABELS[p.experience]} />
+            <Review label="Goal" value={GOALS.find((g) => g.id === p.primaryGoal)?.label ?? p.primaryGoal} />
+            <Review label="Training" value={`${p.daysPerWeek} days/week · ${p.sessionMinutes} min · ${p.gymPreference}`} />
+            <Review label="Preferred days" value={(p.preferredDays.length ? [...p.preferredDays].sort().map((d) => WEEKDAY_NAMES[d].slice(0, 3)).join(', ') : 'Auto')} />
+            <Review label="Equipment" value={p.equipment.join(', ') || 'Body weight only'} />
+            <Review label="Limitations" value={p.limitations.length ? p.limitations.join(', ') : 'None reported'} />
+            <Review label="Nutrition" value={`${DIET_PREFERENCES.find((d) => d.id === p.dietPreference)?.label} · ₹${p.nutritionBudgetInr ?? '—'}/month`} />
+            <Notice tone="warn">STRIVE cannot confirm that an unreported limitation does not exist. Stop any exercise that causes sharp pain and get advice from a health professional. {!isPro() && 'Advanced muscle intelligence, adaptive coaching and meal planning are part of STRIVE Pro.'}</Notice>
+          </div>
         )}
 
-        {step === 5 && (
-          <>
-            <p className="text-sm text-silver">Tap any area where you feel discomfort or that you want STRIVE to consider. This is optional.</p>
-            <div className="flex flex-wrap gap-2">
-              {LIMITATIONS.map((l) => (
-                <Chip key={l.id} active={p.limitations.includes(l.id)} onClick={() => update({ limitations: toggleArr(p.limitations, l.id) })}>{l.label}</Chip>
-              ))}
-            </div>
-            <Notice tone="warn">
-              STRIVE does not diagnose injuries or provide medical treatment. It only flags exercises linked to your selected areas and can suggest gentler options. If pain is sharp, getting worse, or not explained, speak to a doctor or physiotherapist. Do not train through that pain.
-            </Notice>
-          </>
-        )}
-
-        {step === 6 && (
-          <>
-            <Field label="How often do you skip planned workouts?">
-              <div className="flex gap-2">
-                {(['rarely', 'sometimes', 'often'] as const).map((x) => (
-                  <Chip key={x} active={p.skipFrequency === x} onClick={() => update({ skipFrequency: x })}>{x[0].toUpperCase() + x.slice(1)}</Chip>
-                ))}
-              </div>
-            </Field>
-            <SectionTitle>What usually stops you? (optional)</SectionTitle>
-            <div className="flex flex-wrap gap-2">
-              {SKIP_REASONS.filter((r) => r.id !== 'other').map((r) => (
-                <Chip key={r.id} active={p.skipCauses.includes(r.id)} onClick={() => update({ skipCauses: toggleArr(p.skipCauses, r.id) })}>{r.label}</Chip>
-              ))}
-            </div>
-            <Field label="What kind of reminder tone helps you?" hint="STRIVE never uses shame or guilt.">
-              <div className="flex gap-2">
-                {(['calm', 'firm', 'intense'] as const).map((x) => (
-                  <Chip key={x} active={p.motivationStyle === x} onClick={() => update({ motivationStyle: x })}>{x === 'calm' ? 'Calm' : x === 'firm' ? 'Firm' : 'Intense'}</Chip>
-                ))}
-              </div>
-            </Field>
-            {p.skipCauses.includes('time') && <Notice>You selected time as a barrier. STRIVE will suggest shorter sessions when your schedule is tight.</Notice>}
-            {p.skipCauses.includes('anxiety') && <Notice>You selected gym anxiety. Beginner programs start with simple, stable exercises and clear instructions so you know exactly what to do.</Notice>}
-          </>
-        )}
-
-        {step === 7 && (
-          <>
-            <div className="space-y-2">
-              <Stat label="Experience" value={EXPERIENCE_LABELS[p.experience]} />
-              <Stat label="Primary goal" value={GOALS.find((g) => g.id === p.primaryGoal)?.label ?? p.primaryGoal} sub={p.secondaryGoals.length ? `Secondary: ${p.secondaryGoals.map((s) => GOALS.find((g) => g.id === s)?.label).join(', ')}` : undefined} />
-              <Stat label="Training week" value={`${p.daysPerWeek} days · ${p.sessionMinutes} min`} sub={`Environment: ${p.environment.replace('-', ' ')} · Equipment: ${p.equipment.length ? p.equipment.join(', ') : 'body weight only'}`} />
-              <Stat label="Limitations" value={p.limitations.length ? p.limitations.join(', ') : 'None reported'} sub="STRIVE will flag related exercises and offer gentler options." />
-              <Stat label="Starting structure" value={p.daysPerWeek >= 5 ? 'Higher frequency with lighter beginner sessions' : p.daysPerWeek >= 4 ? 'Upper / Lower split' : 'Full-body sessions'} sub="Rest days are built in." />
-            </div>
-            <SectionTitle>Body metrics</SectionTitle>
-            {metrics.bmi !== undefined ? (
-              <div className="grid grid-cols-2 gap-2">
-                <Stat label="BMI" value={`${metrics.bmi}`} sub={metrics.bmiCategory} />
-                <Stat label="BMR" value={`${metrics.bmr} kcal`} sub="Energy your body uses at complete rest." />
-                <Stat label="Maintenance" value={`${metrics.tdee} kcal`} sub="Estimated daily energy need with your training." />
-                <Stat label="Goal range" value={`${metrics.calorieRange?.[0]}–${metrics.calorieRange?.[1]} kcal`} sub="General estimate, not a prescription." />
-                <Stat label="Protein" value={`${metrics.proteinRange?.[0]}–${metrics.proteinRange?.[1]} g`} sub="Per day, from an estimate." />
-                <Stat label="Water" value={`${metrics.waterLitres} L`} sub="A simple starting guide." />
-              </div>
-            ) : (
-              <Notice>Not enough information for energy estimates yet. Missing: {metrics.missing.join(', ')}. Add them in Profile later. STRIVE will not guess metrics you did not give.</Notice>
-            )}
-            <Notice>These numbers are educational estimates. BMI does not measure muscle or health on its own. Talk to a qualified professional for personal medical or nutrition advice.</Notice>
-          </>
-        )}
-      </div>
-
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line/60 bg-ink/95 px-4 py-3 backdrop-blur safe-bottom">
-        <div className="mx-auto flex max-w-lg gap-2">
-          {step > 0 && <Btn variant="outline" className="flex-1" onClick={() => go(step - 1)}>Back</Btn>}
-          {step < 7 ? (
-            <Btn className="flex-[2]" onClick={() => go(step + 1)}>Next</Btn>
-          ) : (
-            <Btn className="flex-[2]" onClick={finish}>Generate my program</Btn>
-          )}
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <Btn variant="outline" onClick={() => (step > 0 ? setStep(step - 1) : editing ? go('profile') : undefined)} disabled={step === 0 && !editing}>{step === 0 ? (editing ? 'Cancel' : '') : 'Back'}</Btn>
+          <div className="flex gap-2">
+            {!editing && step < total - 1 && <Btn variant="ghost" onClick={() => void finish(true)} disabled={busy}>Use defaults</Btn>}
+            {step < total - 1
+              ? <Btn onClick={() => setStep(step + 1)}>Next</Btn>
+              : <Btn onClick={() => void finish(false)} disabled={busy}>{busy ? 'Building your plan…' : editing ? 'Save and rebuild plan' : 'Create my plan'}</Btn>}
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function HeightImperial({ cm, onChange }: { cm?: number; onChange: (cm: number | undefined) => void }) {
-  const { ft, inch } = cm ? cmToFeetIn(cm) : { ft: 0, inch: 0 };
+function Review({ label, value }: { label: string; value: string }) {
   return (
-    <>
-      <Field label="Height (ft)">
-        <input className={inputCls} type="number" inputMode="numeric" value={cm ? ft : ''} onChange={(e) => onChange(e.target.value ? feetInToCm(Number(e.target.value), inch) : undefined)} />
-      </Field>
-      <Field label="(in)">
-        <input className={inputCls} type="number" inputMode="numeric" value={cm ? inch : ''} onChange={(e) => onChange(cm ? feetInToCm(ft, Number(e.target.value)) : feetInToCm(0, Number(e.target.value)))} />
-      </Field>
-    </>
+    <div className="flex justify-between gap-3 border-b border-line/50 pb-1.5 text-xs">
+      <span className="text-steel">{label}</span><span className="text-right font-medium text-bone">{value}</span>
+    </div>
   );
 }

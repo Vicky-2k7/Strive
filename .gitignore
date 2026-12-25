@@ -5,3 +5,10 @@ dist/
 work-anatomy-reference/
 screenshots/
 dist-deploy/
+
+# Local development database
+.dev-strive.db
+.dev-strive.db-*
+
+# Vite cache
+.vite/

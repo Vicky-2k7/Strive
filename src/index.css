@@ -2,44 +2,56 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+:root, [data-theme='dark'] {
   color-scheme: dark;
+  --ink: 7 8 10;
+  --carbon: 13 15 18;
+  --graphite: 20 23 27;
+  --charcoal: 31 36 42;
+  --bone: 242 244 243;
+  --silver: 180 187 194;
+  --steel: 124 135 145;
+  --line: 42 48 55;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --ink: 243 245 240;
+  --carbon: 255 255 255;
+  --graphite: 255 255 255;
+  --charcoal: 233 238 229;
+  --bone: 16 20 15;
+  --silver: 58 67 60;
+  --steel: 104 114 106;
+  --line: 211 218 206;
 }
 
 html, body, #root {
   height: 100%;
-  background: #08090A;
-  color: #F4F5F5;
+  background: rgb(var(--ink));
+  color: rgb(var(--bone));
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
 
-body {
-  font-family: Inter, system-ui, sans-serif;
-  margin: 0;
-}
-
+body { font-family: Inter, system-ui, sans-serif; margin: 0; -webkit-font-smoothing: antialiased; }
 * { box-sizing: border-box; }
-
 .font-display { letter-spacing: 0.01em; }
-
 .tnum { font-variant-numeric: tabular-nums; }
-
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .safe-top { padding-top: env(safe-area-inset-top, 0px); }
-
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
-
 input, select, textarea, button { font: inherit; }
-input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
-  outline: 2px solid #659477;
-  outline-offset: 2px;
-}
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid #5F9A78; outline-offset: 2px; }
+
+.stage-grid { background-image: linear-gradient(rgb(var(--line) / 0.28) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--line) / 0.28) 1px, transparent 1px); background-size: 28px 28px; }
+
+@keyframes strive-pulse { 0%,100% { opacity: .35 } 50% { opacity: .8 } }
+.skeleton { background: rgb(var(--charcoal)); animation: strive-pulse 1.4s ease-in-out infinite; border-radius: 6px; }
+@keyframes strive-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: strive-rise .22s ease-out both; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
-
-@keyframes strive-pulse { 0%,100% { opacity: .35 } 50% { opacity: .8 } }
-.skeleton { background: #181A1D; animation: strive-pulse 1.4s ease-in-out infinite; border-radius: 6px; }

@@ -311,15 +311,14 @@ export function generateProgram(p: Profile): Program {
     }
   }
 
-  // Rest days: distribute as evenly as possible after training days
-  const restDays: number[] = [];
-  if (days < 7) {
-    for (let i = 0; i < 7; i++) {
-      if (i >= days && restDays.length < 7 - days) restDays.push(i);
-    }
-  }
+  // Training weekdays (0 = Monday ... 6 = Sunday). Use the user's preferred days when enough are selected.
+  const preferred = [...new Set((p.preferredDays ?? []).filter((d) => d >= 0 && d <= 6))].sort((a, b) => a - b);
+  const defaults: Record<number, number[]> = { 1: [0], 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 4, 5], 6: [0, 1, 2, 3, 4, 5], 7: [0, 1, 2, 3, 4, 5, 6] };
+  let schedule = preferred.length >= days ? preferred.slice(0, days) : defaults[days];
+  if (daysList.length !== days) daysList.length = Math.min(daysList.length, days);
+  schedule = schedule.slice(0, daysList.length);
+  const restDays = [0, 1, 2, 3, 4, 5, 6].filter((d) => !schedule.includes(d));
 
-  const capNote = beginner && days >= 5 ? ' Lighter sessions keep recovery safe while you build the habit.' : '';
   return {
     id: `prog-${Date.now()}`,
     name: `${days}-day ${split === 'ppl' ? 'Push / Pull / Legs' : split === 'upper_lower' ? 'Upper / Lower' : 'Full-body'} program`,
@@ -327,6 +326,7 @@ export function generateProgram(p: Profile): Program {
     goal: p.primaryGoal,
     days: daysList,
     createdAt: new Date().toISOString(),
+    schedule,
     restDays,
   };
 }
