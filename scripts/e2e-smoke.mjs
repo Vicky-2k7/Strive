@@ -55,7 +55,7 @@ async function evaluate(expression) {
 async function waitForText(re, ms = 12000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    const text = await evaluate('document.body.innerText.slice(0, 1500)');
+    const text = await evaluate('document.body.innerText');
     if (typeof text === 'string' && re.test(text)) return true;
     await sleep(250);
   }
@@ -115,6 +115,16 @@ for (const [route, re] of routes) {
   check(`route ${route}`, !crashed && re.test(text), crashed ? 'error boundary' : '');
 }
 
+// Gym Bro invite share card: link, WhatsApp share and offline QR code.
+await go('gymbro');
+await sleep(400);
+const gym = await bodyText();
+const inviteLink = await evaluate(`document.querySelector('input[aria-label="Invite link"]')?.value ?? ''`);
+check('Gym Bro invite card shows invite link and WhatsApp share', /Invite a Gym Bro/i.test(gym) && /Share on WhatsApp/i.test(gym) && typeof inviteLink === 'string' && inviteLink.includes('?invite='), String(inviteLink).slice(0, 80));
+const qrClicked = await click('Show QR code');
+await sleep(300);
+check('Gym Bro invite QR code renders locally', qrClicked === 'ok' && (await evaluate(`!!document.querySelector('svg[aria-label="Gym Bro invite QR code"] path')`)) === true);
+
 // Open Access Mode (launch default): every Pro feature is free, so the meal planner is unlocked.
 await go('nutrition');
 const nut = await bodyText();
@@ -127,7 +137,7 @@ check('owner admin route is guarded for non-owner accounts', /Owner access only/
 // Live workout: mark a set done, finish and save.
 await go('train');
 await sleep(500);
-const startBtn = await click('Start today');
+const startBtn = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x => /^Start (?!today's)/i.test((x.textContent||'').trim())); if(!b) return 'notfound'; b.click(); return 'ok'; })()`);
 if (startBtn === 'ok') {
   await sleep(1500);
   const inWorkout = await waitForText(/Finish workout|Finish/i, 6000);
@@ -153,6 +163,15 @@ await go('reports');
 await sleep(600);
 const rep = await bodyText();
 check('reports show the saved session', /Completed/i.test(rep) && !/Nothing recorded for this period yet/i.test(rep));
+
+// Live Workout picker: choosing a routine on #/workout must open that workout (not stay on the picker).
+await go('workout');
+await sleep(600);
+const chooserShown = /Choose a workout from your plan/i.test(await bodyText());
+const pick = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x => /exercises/i.test(x.textContent||'') && !/Start custom/i.test(x.textContent||'')); if(!b) return 'notfound'; b.click(); return 'ok'; })()`);
+await sleep(900);
+const pickedText = await bodyText();
+check('live workout picker opens a routine', chooserShown && pick === 'ok' && /Finish workout|Finish/i.test(pickedText), chooserShown && pick === 'ok' ? '' : `chooser=${chooserShown} pick=${pick} text=${pickedText.slice(500, 1200).replace(/\n/g, ' | ')}`);
 
 // Subscription screen: launch uses Open Access Mode, so no upgrade button and no payment request.
 await go('subscription');

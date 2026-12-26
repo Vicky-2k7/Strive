@@ -234,3 +234,46 @@ describe('promotional access, feedback and account deletion', () => {
     expect(Number(contactLeft.n)).toBe(1);
   });
 });
+
+describe('free plan limits in Freemium mode', () => {
+  test('free accounts are limited to 3 routines and 1 Gym Bro; Pro unlocks both', async () => {
+    const env = makeTestEnv();
+    const owner = await registerOwner(env);
+    await setConfig(env, 'access_mode', 'freemium');
+    await setConfig(env, 'monetization_enabled', '1');
+    const a = await registerUser(env);
+    const b = await registerUser(env);
+    const c = await registerUser(env);
+    const d = await registerUser(env);
+    const planOf = (n: number) => ({
+      id: `plan-${n}`, name: 'My plan', days: Array.from({ length: n }, (_, i) => ({ id: `day-${i}`, name: `Day ${i}`, focus: 'Full body', exercises: [] })), schedule: [0, 1, 2, 3].slice(0, n),
+    });
+    const boot = await a.client.get('/api/bootstrap');
+    expect(boot.data.entitlement.plan).toBe('free');
+    expect(boot.data.entitlement.limits).toEqual({ buddies: 1, routines: 3 });
+    // More than 3 routines is rejected for a Free account.
+    const tooMany = await a.client.put('/api/plan', planOf(4));
+    expect(tooMany.status).toBe(403);
+    expect(tooMany.data.code).toBe('free_limit_routines');
+    expect((await a.client.put('/api/plan', planOf(3))).status).toBe(200);
+    // First Gym Bro is allowed; a second one is rejected for both sides of the request.
+    expect((await b.client.post('/api/friends/request', { userId: a.id })).status).toBe(200);
+    expect((await a.client.post('/api/friends/accept', { userId: b.id })).status).toBe(200);
+    expect((await c.client.post('/api/friends/request', { userId: a.id })).status).toBe(200);
+    const denied = await a.client.post('/api/friends/accept', { userId: c.id });
+    expect(denied.status).toBe(403);
+    expect(denied.data.code).toBe('free_limit_buddies');
+    expect((await a.client.get('/api/bootstrap')).data.friends.length).toBe(1);
+    // Auto-accepting an incoming request also respects the limit of the other account.
+    expect((await a.client.post('/api/friends/request', { userId: c.id })).status).toBe(403);
+    expect((await d.client.post('/api/friends/request', { userId: a.id })).status).toBe(200);
+    // Owner grant makes the account Pro: both limits are lifted.
+    expect((await owner.client.post('/api/admin/promo/grant', { identifier: a.user.username, days: 14 })).status).toBe(200);
+    const bootPro = await a.client.get('/api/bootstrap');
+    expect(bootPro.data.entitlement.plan).toBe('pro');
+    expect(bootPro.data.entitlement.limits).toEqual({ buddies: null, routines: null });
+    expect((await a.client.post('/api/friends/accept', { userId: c.id })).status).toBe(200);
+    expect((await a.client.post('/api/friends/accept', { userId: d.id })).status).toBe(200);
+    expect((await a.client.put('/api/plan', planOf(4))).status).toBe(200);
+  });
+});

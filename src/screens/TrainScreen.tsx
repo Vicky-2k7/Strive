@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Go } from '../App';
 import type { ProgramDay, ProgramExercise } from '../types';
 import { Badge, Btn, Card, Chip, Empty, Field, Icon, Notice, PageHeader, SectionTitle, Sheet, inputCls } from '../components/ui';
-import { useApp, savePlan, deleteSession, toast, ApiError } from '../lib/store';
+import { useApp, savePlan, deleteSession, toast, ApiError, isPro } from '../lib/store';
 import { EXERCISE_BY_ID, EXERCISES, expandMuscle, exercisesForMuscle } from '../data/metadata';
 import { generateProgram, hasEquipment } from '../lib/fitness';
 import { WEEKDAY_NAMES, dayKey, sessionKey } from '../lib/analytics';
@@ -19,6 +19,8 @@ export default function TrainScreen({ go }: { go: Go }) {
   const day = plan?.days.find((d) => d.id === editDay) ?? null;
   const schedule = plan?.schedule ?? [];
   const todayKey = dayKey(new Date());
+  const todayIndex = schedule.indexOf((new Date().getDay() + 6) % 7);
+  const todayDay = todayIndex >= 0 && plan?.days.length ? plan.days[todayIndex % plan.days.length] : null;
   const history = [...s.sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 
   const save = async (next: typeof plan) => {
@@ -34,7 +36,13 @@ export default function TrainScreen({ go }: { go: Go }) {
     if (!s.profile) return;
     if (!window.confirm('Rebuild your plan from your current profile and equipment? Your logged workouts stay.')) return;
     setBusy(true);
-    try { await savePlan(generateProgram(s.profile)); toast('New plan generated from your profile.'); } catch (err) { toast(err instanceof Error ? err.message : 'Could not generate a plan.'); } finally { setBusy(false); }
+    try {
+      const cap = s.entitlement.limits?.routines ?? 7;
+      const capped = s.profile.daysPerWeek > cap;
+      const profileForPlan = capped ? { ...s.profile, daysPerWeek: cap, preferredDays: s.profile.preferredDays.slice(0, cap) } : s.profile;
+      await savePlan(generateProgram(profileForPlan));
+      toast(capped ? `Free plan includes up to ${cap} routines. New ${cap}-day plan generated; STRIVE Pro unlocks up to 7.` : 'New plan generated from your profile.');
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not generate a plan.'); } finally { setBusy(false); }
   };
   const editExercise = (dayId: string, idx: number, patch: Partial<ProgramExercise>) => {
     mutateDay(dayId, (d) => ({ ...d, exercises: d.exercises.map((e, i) => (i === idx ? { ...e, ...patch } : e)) }));
@@ -64,7 +72,8 @@ export default function TrainScreen({ go }: { go: Go }) {
   return (
     <div className="space-y-5">
       <PageHeader title="Workout Planner" sub="Your weekly plan, exercises, sets and reps. Change anything here; every change is saved to your account."
-        action={<div className="flex gap-2"><Btn variant="outline" onClick={() => go('exercises')}>Exercise library</Btn><Btn onClick={() => startWorkout(s, undefined, go)}><Icon name="play" size={15} /> Start today's workout</Btn></div>} />
+        action={<div className="flex gap-2"><Btn variant="outline" onClick={() => go('exercises')}>Exercise library</Btn><Btn onClick={() => startWorkout(s, todayDay?.id, go)}><Icon name="play" size={15} /> Start today's workout</Btn></div>} />
+      {!isPro() && <Notice tone="info">STRIVE Free includes up to {s.entitlement.limits?.routines ?? 3} routines and 1 Gym Bro. STRIVE Pro unlocks more.</Notice>}
 
       {!plan ? (
         <Empty title="No plan yet" text="Create your profile to build a plan, or generate one from your current profile settings." action={<Btn onClick={() => void regenerate()} disabled={busy}>{busy ? 'Generating…' : 'Generate my plan'}</Btn>} />

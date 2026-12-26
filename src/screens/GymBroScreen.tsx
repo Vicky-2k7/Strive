@@ -4,8 +4,9 @@ import type { Challenge, ChallengeRankRow, LeaderRow, PersonLite } from '../type
 import { Badge, Btn, Card, Empty, Field, Icon, Notice, PageHeader, SectionTitle, Stat, Tabs, inputCls } from '../components/ui';
 import { addDays, dayKey } from '../lib/analytics';
 import {
-  ApiError, createChallenge, fetchChallengeDetail, fetchLeaderboard, friendAction, friendSummary, hasFeature, joinChallenge, searchUsers, toast, useApp,
+  ApiError, createChallenge, fetchChallengeDetail, fetchLeaderboard, friendAction, friendSummary, hasFeature, isPro, joinChallenge, searchUsers, toast, useApp,
 } from '../lib/store';
+import { qrMatrix } from '../lib/qr';
 
 type Tab = 'friends' | 'leaderboard' | 'challenges';
 type Detail = { challenge: Challenge; rankings: ChallengeRankRow[]; scoring: string };
@@ -49,6 +50,21 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
   const [cPeople, setCPeople] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const pro = hasFeature('custom_challenges');
+  const proPlan = isPro();
+  const [showQr, setShowQr] = useState(false);
+  const inviteUrl = s.invite?.code ? `${window.location.origin}/?invite=${encodeURIComponent(s.invite.code)}#/home` : '';
+  const inviteText = `Join me on STRIVE, my fitness app. Use this link to connect as Gym Bros: ${inviteUrl}`;
+  const buddyLimitReached = !proPlan && s.friends.length >= 1;
+  const copyInvite = async () => {
+    if (!inviteUrl) return;
+    try { await navigator.clipboard.writeText(inviteUrl); toast('Invite link copied.'); }
+    catch { toast('Could not copy. Select the link and copy it.'); }
+  };
+  const shareInvite = async () => {
+    if (!inviteUrl || typeof navigator.share !== 'function') return;
+    try { await navigator.share({ title: 'STRIVE', text: 'Join me on STRIVE as a Gym Bro.', url: inviteUrl }); }
+    catch { /* share cancelled */ }
+  };
 
   useEffect(() => {
     if (!challengeId) { setDetail(null); return; }
@@ -145,6 +161,33 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
       {tab === 'friends' && (
         <div className="space-y-4">
           <Card>
+            <SectionTitle action={proPlan ? undefined : <Badge tone="neutral">Free: 1 Gym Bro</Badge>}>Invite a Gym Bro</SectionTitle>
+            <p className="text-xs leading-relaxed text-steel">Share this link or QR code. When a new person creates an account with it, STRIVE sends you a Gym Bro request automatically.</p>
+            {inviteUrl ? (
+              <>
+                <div className="mt-2 flex gap-2">
+                  <input readOnly className={inputCls} value={inviteUrl} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
+                  <Btn variant="outline" className="px-3 text-xs" onClick={() => void copyInvite()}>Copy link</Btn>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <a className="rounded-xl bg-[#25D366] px-3.5 py-2 text-xs font-bold text-[#072a14] hover:brightness-95" href={`https://wa.me/?text=${encodeURIComponent(inviteText)}`} target="_blank" rel="noreferrer">Share on WhatsApp</a>
+                  <Btn variant="subtle" className="px-3 py-2 text-xs" onClick={() => setShowQr((v) => !v)}>{showQr ? 'Hide QR code' : 'Show QR code'}</Btn>
+                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                    <Btn variant="outline" className="px-3 py-2 text-xs" onClick={() => void shareInvite()}>Share…</Btn>
+                  )}
+                </div>
+                {showQr && (
+                  <div className="mt-3 flex flex-col items-center gap-1.5 rounded-xl bg-carbon p-3">
+                    <InviteQr text={inviteUrl} />
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-steel">Invite code · {s.invite?.code}</p>
+                  </div>
+                )}
+              </>
+            ) : <p className="mt-2 text-xs text-steel">Your invite link will appear here after your account loads.</p>}
+            {!proPlan && <div className="mt-3"><Notice tone="info">STRIVE Free includes 1 Gym Bro and up to {s.entitlement.limits?.routines ?? 3} routines. STRIVE Pro unlocks unlimited Gym Bros and up to 7 routines.</Notice></div>}
+          </Card>
+
+          <Card>
             <SectionTitle>Find people</SectionTitle>
             <div className="flex gap-2">
               <input className={inputCls} placeholder="Username or name" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void doSearch(); }} aria-label="Search users" />
@@ -158,9 +201,9 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
                   return (
                     <div key={u.id} className="flex items-center justify-between gap-2 rounded-lg bg-carbon px-3 py-2 text-xs">
                       <div><p className="font-semibold">{u.name}</p><p className="text-[10px] text-steel">@{u.username}</p></div>
-                      {rel === 'none' && <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null} onClick={() => void run(`req-${u.id}`, () => friendAction('request', { userId: u.id }), 'Request sent.')}>Add Gym Bro</Btn>}
+                      {rel === 'none' && <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null || buddyLimitReached} onClick={() => void run(`req-${u.id}`, () => friendAction('request', { userId: u.id }), 'Request sent.')}>Add Gym Bro</Btn>}
                       {rel === 'outgoing' && <Badge tone="neutral">Request pending</Badge>}
-                      {rel === 'incoming' && <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null} onClick={() => void run(`acc-${u.id}`, () => friendAction('accept', { userId: u.id }), 'Request accepted.')}>Accept</Btn>}
+                      {rel === 'incoming' && <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null || buddyLimitReached} onClick={() => void run(`acc-${u.id}`, () => friendAction('accept', { userId: u.id }), 'Request accepted.')}>Accept</Btn>}
                       {rel === 'friend' && <Badge tone="good">Gym Bros</Badge>}
                       {rel === 'blocked' && <Badge tone="bad">Blocked</Badge>}
                     </div>
@@ -177,7 +220,7 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
                 <div key={u.id} className="flex items-center justify-between gap-2 rounded-lg bg-carbon px-3 py-2 text-xs">
                   <div><p className="font-semibold">{u.name}</p><p className="text-[10px] text-steel">@{u.username}</p></div>
                   <div className="flex gap-1.5">
-                    <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null} onClick={() => void run(`acc-${u.id}`, () => friendAction('accept', { userId: u.id }), 'Request accepted.')}>Accept</Btn>
+                    <Btn className="px-3 py-1.5 text-xs" disabled={busy !== null || buddyLimitReached} onClick={() => void run(`acc-${u.id}`, () => friendAction('accept', { userId: u.id }), 'Request accepted.')}>Accept</Btn>
                     <Btn variant="outline" className="px-3 py-1.5 text-xs" disabled={busy !== null} onClick={() => void run(`dec-${u.id}`, () => friendAction('decline', { userId: u.id }), 'Request declined.')}>Decline</Btn>
                   </div>
                 </div>
@@ -323,5 +366,25 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
         </div>
       )}
     </div>
+  );
+}
+
+function InviteQr({ text }: { text: string }) {
+  const matrix = useMemo(() => {
+    try { return qrMatrix(text); } catch { return null; }
+  }, [text]);
+  if (!matrix) return <p className="text-xs text-steel">QR code is unavailable for this link.</p>;
+  const n = matrix.length;
+  const quiet = 4;
+  const dim = n + quiet * 2;
+  let path = '';
+  for (let y = 0; y < n; y += 1) {
+    for (let x = 0; x < n; x += 1) if (matrix[y][x]) path += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  }
+  return (
+    <svg viewBox={`0 0 ${dim} ${dim}`} className="h-48 w-48 rounded-lg bg-white" role="img" aria-label="Gym Bro invite QR code" shapeRendering="crispEdges">
+      <rect width={dim} height={dim} fill="#ffffff" />
+      <path d={path} fill="#000000" />
+    </svg>
   );
 }

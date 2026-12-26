@@ -62,7 +62,7 @@ node scripts/e2e-anatomy.mjs http://127.0.0.1:5173
 | Workout planning/logging | Working | Generated and custom routines, live session check-off, sets/reps/weight/RPE, rest timer, warm-up sets, notes, replace/reorder, save/resume, finish; duration, volume, PRs and muscle contributions auto-calculated. Offline-first queue with idempotent sync. |
 | Progress | Working | Body weight, measurements, estimated 1RM (Epley), volume, frequency, PRs, consistency, weekly/monthly comparisons, charts. Real data only. |
 | Muscle balance | Working | 3D training heatmap (weekly/monthly/frequency/volume/neglected/strength/recovery), direct/indirect sets, recovery estimates labelled as estimates. |
-| Gym Buddies | Working | Username search, invite links, requests, leaderboards, challenges, reactions, privacy, block/report. QR codes/WhatsApp share buttons not built. Free limits (1 buddy, 3 routines) not enforced server-side. |
+| Gym Buddies | Working | Username search, invite links with copy, WhatsApp share and offline QR code, requests, leaderboards, challenges, reactions, privacy, block/report. Free limits (1 Gym Bro, 3 routines) enforced server-side in Freemium mode; Pro unlocks unlimited Gym Bros and up to 7 routines. |
 | Adaptive Coach | Working | Deterministic explainable rules over the user's plan, sessions, recovery and weight; safety items always free. No paid LLM provider connected. |
 | Nutrition | Working | Food log with macros and cost; 30-day budget meal planner (server route checks `meal_planner` feature and logs use). |
 | Recovery | Working | Sleep/soreness/fatigue check-ins, estimated recovery score and trends. |

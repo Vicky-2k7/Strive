@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Go } from '../App';
-import type { ExerciseStatus, SessionDoc, SessionExerciseDoc } from '../types';
+import type { ExerciseStatus, ProgramDay, SessionDoc, SessionExerciseDoc } from '../types';
 import { Badge, Btn, Card, Chip, Empty, Field, Icon, Notice, Sheet, inputCls } from '../components/ui';
 import { EXERCISE_BY_ID, EXERCISES, SKIP_REASONS, expandMuscle } from '../data/metadata';
 import { formatWeight, hasEquipment, kgToLb, lbToKg } from '../lib/fitness';
 import { doneSets, exerciseStatusOf, latestPerformance } from '../lib/analytics';
 import { ACTIVE_KEY, loadDraft, newSession, parseReps, saveDraft } from '../lib/session';
 import { ApiError, newId, saveSession, toast, useApp, type AppState } from '../lib/store';
-import { startWorkout } from './workoutStart';
 import type { ProgramExercise } from '../types';
 
 const STATUS_BADGE: Record<ExerciseStatus, { label: string; tone: 'neutral' | 'good' | 'warn' | 'bad' | 'pro' }> = {
@@ -61,6 +60,17 @@ export default function LiveWorkoutScreen({ go }: { go: Go }) {
   const prev = useMemo(() => (doc && ex ? latestPerformance(s.sessions, ex.exerciseId, doc.id) : null), [s.sessions, doc, ex]);
   const restFor = target?.restSec ?? 90;
   const elapsedMin = doc ? Math.max(0, Math.floor((now - new Date(doc.startedAt).getTime()) / 60000)) : 0;
+  // Start a routine straight from the picker. Going to the same #/workout route does not
+  // remount this screen, so set the new draft in state directly.
+  const startPicked = (day: ProgramDay | null, name?: string) => {
+    const next = newSession(day, name);
+    saveDraft(next);
+    setDoc(next);
+    setActiveIdx(0);
+    setRest(null);
+    setSheet(null);
+    setSummary(null);
+  };
 
   if (summary) {
     const d = summary.doc;
@@ -110,19 +120,19 @@ export default function LiveWorkoutScreen({ go }: { go: Go }) {
     return (
       <div className="space-y-4">
         <h1 className="font-display text-3xl font-extrabold uppercase tracking-wide">Live Workout</h1>
-        {!s.program?.days.length ? <Empty title="No plan yet" text="Create a plan in the Planner first, or start an empty custom workout and add exercises." action={<Btn onClick={() => { const d = newSession(null, 'Custom workout'); saveDraft(d); setDoc(d); setActiveIdx(0); }}>Start custom workout</Btn>} /> : (
+        {!s.program?.days.length ? <Empty title="No plan yet" text="Create a plan in the Planner first, or start an empty custom workout and add exercises." action={<Btn onClick={() => startPicked(null, 'Custom workout')}>Start custom workout</Btn>} /> : (
           <>
             <Card>
               <p className="mb-2 text-sm font-semibold">Choose a workout from your plan</p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {s.program.days.map((d) => (
-                  <button key={d.id} className="rounded-xl bg-carbon px-3 py-2.5 text-left hover:bg-charcoal" onClick={() => startWorkout(s, d.id, go)}>
+                  <button key={d.id} className="rounded-xl bg-carbon px-3 py-2.5 text-left hover:bg-charcoal" onClick={() => startPicked(d)}>
                     <p className="text-sm font-semibold">{d.name}</p><p className="text-[11px] text-steel">{d.focus} · {d.exercises.length} exercises</p>
                   </button>
                 ))}
               </div>
             </Card>
-            <Btn variant="outline" onClick={() => { const d = newSession(null, 'Custom workout'); saveDraft(d); setDoc(d); setActiveIdx(0); }}><Icon name="plus" size={15} /> Start custom workout</Btn>
+            <Btn variant="outline" onClick={() => startPicked(null, 'Custom workout')}><Icon name="plus" size={15} /> Start custom workout</Btn>
           </>
         )}
       </div>

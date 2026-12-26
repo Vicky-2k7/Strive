@@ -192,6 +192,7 @@ async function ensureEntitlement(env, userOrId) {
   return {
     plan, active: true, source, currentPeriodEnd: row.current_period_end ?? null,
     mode: cfg.effectiveMode, simulated, features,
+    limits: plan === 'pro' ? { buddies: null, routines: null } : { buddies: 1, routines: 3 },
     adsEnabled: cfg.effectiveMode === 'freemium' && cfg.adsEnabled, trialDays: cfg.trialDays,
   };
 }
@@ -746,6 +747,9 @@ async function putPlan(request, env, user) {
       })) : [],
     })) : [],
   };
+  // Free plan limit: 3 routines (training days per plan). Pro unlocks up to 7.
+  const ent = await ensureEntitlement(env, user);
+  if (ent.plan !== 'pro' && plan.days.length > 3) return fail(403, 'STRIVE Free includes up to 3 routines. STRIVE Pro unlocks up to 7.', { code: 'free_limit_routines', limit: 3 });
   await env.DB.prepare('INSERT INTO programs (id, user_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at').bind(plan.id, user.id, JSON.stringify(plan), plan.createdAt, nowIso()).run();
   // Keep only the newest plan as the current plan.
   await env.DB.prepare('UPDATE programs SET updated_at = ? WHERE user_id = ? AND id = ?').bind(nowIso(), user.id, plan.id).run();
@@ -911,6 +915,17 @@ async function searchUsers(request, env, user, url) {
   }
   return json({ users: list });
 }
+async function freeBuddyLimitError(env, userIds) {
+  for (const id of new Set(userIds)) {
+    const ent = await ensureEntitlement(env, id);
+    if (ent.plan === 'pro') continue;
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE user_id = ? AND status = 'accepted'").bind(id).first();
+    if (Number(row?.n ?? 0) >= 1) {
+      return fail(403, 'STRIVE Free includes 1 Gym Bro. STRIVE Pro unlocks unlimited Gym Bros.', { code: 'free_limit_buddies', limit: 1 });
+    }
+  }
+  return null;
+}
 async function friendAction(request, env, user, action) {
   const body = await request.json().catch(() => null);
   const targetId = String(body?.userId ?? '');
@@ -925,6 +940,8 @@ async function friendAction(request, env, user, action) {
     if (reverse?.status === 'accepted') return fail(409, 'You are already Gym Bros.');
     if (reverse?.status === 'pending') {
       // They already asked you: accept instead.
+      const limited = await freeBuddyLimitError(env, [user.id, target.id]);
+      if (limited) return limited;
       await env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE user_id = ? AND other_id = ?").bind(target.id, user.id).run();
       await env.DB.prepare("INSERT OR REPLACE INTO friendships (user_id, other_id, status, created_at) VALUES (?, ?, 'accepted', ?)").bind(user.id, target.id, nowIso()).run();
       await notify(env, target.id, 'friend_accept', 'Gym Bro request accepted', `${user.name} accepted your Gym Bro request.`);
@@ -937,6 +954,8 @@ async function friendAction(request, env, user, action) {
   if (action === 'accept') {
     const req = await env.DB.prepare("SELECT status FROM friendships WHERE user_id = ? AND other_id = ?").bind(target.id, user.id).first();
     if (!req || req.status !== 'pending') return fail(404, 'No pending request from this user.');
+    const limited = await freeBuddyLimitError(env, [user.id, target.id]);
+    if (limited) return limited;
     await env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE user_id = ? AND other_id = ?").bind(target.id, user.id).run();
     await env.DB.prepare("INSERT OR REPLACE INTO friendships (user_id, other_id, status, created_at) VALUES (?, ?, 'accepted', ?)").bind(user.id, target.id, nowIso()).run();
     await notify(env, target.id, 'friend_accept', 'Gym Bro request accepted', `${user.name} accepted your Gym Bro request.`);

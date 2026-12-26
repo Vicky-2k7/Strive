@@ -241,6 +241,7 @@ export type AccessMode = 'open' | 'freemium' | 'testing';
 export interface Entitlement {
   plan: 'free' | 'pro'; active: boolean; source?: string | null; currentPeriodEnd?: string | null;
   mode?: AccessMode; simulated?: boolean; features?: Record<string, boolean>; adsEnabled?: boolean; trialDays?: number; isOwner?: boolean;
+  limits?: { buddies: number | null; routines: number | null };
 }
 export interface Pricing { currency: string; monthlyInr: number; yearlyInr: number; note: string; trialDays?: number }
 export interface FeatureDef { key: string; label: string; tier: 'free' | 'pro' }

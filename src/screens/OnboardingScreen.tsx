@@ -18,7 +18,11 @@ const DEFAULT_PROFILE: Profile = {
 export default function OnboardingScreen({ go }: { go: Go }) {
   const s = useApp();
   const editing = !!s.profile?.onboarded;
-  const [p, setP] = useState<Profile>(() => ({ ...DEFAULT_PROFILE, name: s.user?.name ?? '', ...(s.profile ?? {}) }));
+  const routineCap = s.entitlement.limits?.routines ?? 7;
+  const [p, setP] = useState<Profile>(() => {
+    const initial = { ...DEFAULT_PROFILE, name: s.user?.name ?? '', ...(s.profile ?? {}) };
+    return { ...initial, daysPerWeek: Math.min(initial.daysPerWeek, routineCap), preferredDays: initial.preferredDays.slice(0, routineCap) };
+  });
   const [step, setStep] = useState(editing ? 0 : 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,12 +37,19 @@ export default function OnboardingScreen({ go }: { go: Go }) {
         // Default profile: 6 days, muscle gain, no limitations; workload is scaled to the user's experience.
         base.daysPerWeek = 6; base.primaryGoal = 'muscle-gain'; base.limitations = []; base.preferredDays = [0, 1, 2, 3, 4, 5];
       }
+      const clamped = base.daysPerWeek > routineCap;
+      if (clamped) {
+        base.daysPerWeek = routineCap;
+        base.preferredDays = base.preferredDays.slice(0, routineCap);
+      }
       const saved = await saveProfile(base);
       void saved;
       const profileForPlan = { ...base };
       const plan = generateProgram(profileForPlan);
       await savePlan(plan);
-      toast(skip ? 'Default plan ready. You can change everything in Settings.' : 'Your personalised plan is ready.');
+      toast(clamped
+        ? `Free plan: ${routineCap} training days. Your plan is ready; STRIVE Pro unlocks up to 7 routines.`
+        : skip ? 'Default plan ready. You can change everything in Settings.' : 'Your personalised plan is ready.');
       go('home');
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : 'Could not save your profile.');
@@ -105,8 +116,9 @@ export default function OnboardingScreen({ go }: { go: Go }) {
               <div className="flex flex-wrap gap-1.5">{EQUIPMENT_OPTIONS.map((eq) => <Chip key={eq.id} active={p.equipment.includes(eq.id)} onClick={() => set('equipment', toggle<Equipment>(p.equipment, eq.id))}>{eq.label}</Chip>)}</div>
             </Field>
             <Field label={`Training days per week: ${p.daysPerWeek}`}>
-              <input type="range" min={1} max={7} value={p.daysPerWeek} onChange={(e) => set('daysPerWeek', Number(e.target.value))} className="w-full accent-[#C6F24E]" aria-label="Training days per week" />
+              <input type="range" min={1} max={routineCap} value={p.daysPerWeek} onChange={(e) => set('daysPerWeek', Number(e.target.value))} className="w-full accent-[#C6F24E]" aria-label="Training days per week" />
             </Field>
+            {routineCap < 7 && <p className="text-[11px] text-steel">STRIVE Free includes up to {routineCap} routines (training days per week). STRIVE Pro unlocks up to 7.</p>}
             <Field label="Preferred training days" hint="Pick at least as many days as your weekly target. Extra days are filled automatically.">
               <div className="flex flex-wrap gap-1.5">{WEEKDAY_NAMES.map((d, i) => <Chip key={d} active={p.preferredDays.includes(i)} onClick={() => set('preferredDays', toggle(p.preferredDays, i))}>{d.slice(0, 3)}</Chip>)}</div>
             </Field>
