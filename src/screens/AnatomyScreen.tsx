@@ -10,7 +10,7 @@ import { BODY_JOURNEY_PART_BY_KEY } from '../lib/detailedAnatomy';
 import {
   HEAT_COLORS, HEATMAP_MODES, buildHeatmap, buildStrength, dayKey, muscleStats, recoveryScore, type HeatmapMode,
 } from '../lib/analytics';
-import { isPro, saveProfile, useApp } from '../lib/store';
+import { hasFeature, saveProfile, useApp } from '../lib/store';
 import { EXERCISE_BY_ID } from '../data/metadata';
 
 const ANATOMY_MODES: { id: AnatomyMode; label: string }[] = [
@@ -36,12 +36,13 @@ export default function AnatomyScreen({ go }: { go: Go }) {
 
   const now = useMemo(() => new Date(), []);
   const heat = useMemo(() => buildHeatmap(heatMode, s.sessions, p, s.program, now), [heatMode, s.sessions, p, s.program, now]);
+  const heatAllowed = hasFeature('advanced_heatmap');
   const heatColors = useMemo(() => {
-    if (heatMode === 'explore' || !isPro()) return null;
+    if (heatMode === 'explore' || !heatAllowed) return null;
     const out: Record<string, string> = {};
     for (const [id, st] of Object.entries(heat.colors)) out[id] = HEAT_COLORS[st];
     return out;
-  }, [heat, heatMode]);
+  }, [heat, heatMode, heatAllowed]);
   const ms = useMemo(() => muscleStats(s.sessions, p, s.program, { now, rangeDays: heatMode === 'monthly' ? 30 : 7 }), [s.sessions, p, s.program, now, heatMode]);
   const strength = useMemo(() => buildStrength(s.sessions), [s.sessions]);
 
@@ -101,7 +102,7 @@ export default function AnatomyScreen({ go }: { go: Go }) {
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="no-scrollbar flex gap-1 overflow-x-auto">
             {HEATMAP_MODES.map((m) => {
-              const locked = m.id !== 'explore' && !isPro();
+              const locked = m.id !== 'explore' && !heatAllowed;
               return (
                 <button key={m.id} onClick={() => { setHeatMode(m.id); if (m.id !== 'explore') setLegendOpen(true); }} aria-pressed={heatMode === m.id}
                   className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold ${heatMode === m.id ? 'bg-lime text-ink' : 'bg-carbon text-silver'}`}>
@@ -112,7 +113,7 @@ export default function AnatomyScreen({ go }: { go: Go }) {
           </div>
           {heat.legend.length > 0 && <button className="text-[11px] font-semibold text-lime" onClick={() => setLegendOpen(true)}>Colour legend</button>}
         </div>
-        {heatMode !== 'explore' && !isPro() ? (
+        {heatMode !== 'explore' && !heatAllowed ? (
           <div className="rounded-xl border border-lime/30 bg-lime/5 p-4 text-center">
             <p className="font-display text-lg font-bold uppercase tracking-wide">3D training heatmaps are part of STRIVE Pro</p>
             <p className="mx-auto mt-1 max-w-lg text-xs leading-relaxed text-silver">See weekly and monthly muscle coverage, frequency, volume, neglected muscles, strength trends and estimated recovery directly on the 3D model. Anatomy exploration and muscle details stay free.</p>
@@ -132,7 +133,7 @@ export default function AnatomyScreen({ go }: { go: Go }) {
           naturalColors={naturalColors}
           demo={demo}
           showSoftTissue={gender === 'female' && showSoftTissue}
-          heatColors={heatMode !== 'explore' && isPro() ? heatColors : null}
+          heatColors={heatMode !== 'explore' && heatAllowed ? heatColors : null}
           discomfortIds={heatMode === 'explore' ? discomfortIds : []}
           heightClass="h-[52vh] min-h-[340px] lg:h-[62vh]"
         />

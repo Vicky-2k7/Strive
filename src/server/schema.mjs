@@ -271,6 +271,54 @@ export const MIGRATIONS = [
       )`,
     ],
   },
+  {
+    version: 2,
+    statements: [
+      // Owner role for the owner-only administrative dashboard. Existing rows default to a normal user.
+      `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'`,
+      // Feature usage counters for the owner dashboard.
+      `CREATE TABLE IF NOT EXISTS usage_events (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        feature TEXT NOT NULL,
+        meta TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_usage_feature_date ON usage_events(feature, created_at)`,
+      // Estimated AI/assistant operating cost per request.
+      `CREATE TABLE IF NOT EXISTS ai_usage (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        feature TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 1,
+        cost_inr REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_ai_usage_date ON ai_usage(created_at)`,
+      // User feedback and public contact messages.
+      `CREATE TABLE IF NOT EXISTS feedback (
+        id TEXT PRIMARY KEY,
+        user_id TEXT,
+        name TEXT,
+        contact TEXT,
+        category TEXT NOT NULL,
+        message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new',
+        created_at TEXT NOT NULL
+      )`,
+      // Promotional access codes managed by the owner.
+      `CREATE TABLE IF NOT EXISTS promo_codes (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE,
+        plan TEXT NOT NULL DEFAULT 'pro',
+        days INTEGER NOT NULL DEFAULT 30,
+        max_uses INTEGER NOT NULL DEFAULT 100,
+        uses INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 const schemaReady = new WeakMap();
@@ -281,44 +329,83 @@ async function run(env) {
   await db.prepare('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)').run();
   const applied = await db.prepare('SELECT version FROM schema_migrations').all();
   const have = new Set((applied.results ?? []).map((r) => Number(r.version)));
+  // D1 charges one network round trip per prepared statement. Sending statements one by one
+  // (hundreds of seed rows) can exceed the request time limit, so use one batch per migration
+  // and chunked batches for seed data.
+  const runBatch = async (statements) => {
+    if (typeof db.batch === 'function') {
+      await db.batch(statements);
+      return true;
+    }
+    for (const stmt of statements) await stmt.run();
+    return false;
+  };
   for (const migration of MIGRATIONS) {
     if (have.has(migration.version)) continue;
-    for (const sql of migration.statements) await db.prepare(sql).run();
-    await db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').bind(migration.version, new Date().toISOString()).run();
+    const marker = () => db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').bind(migration.version, new Date().toISOString());
+    const stmts = [...migration.statements.map((sql) => db.prepare(sql)), marker()];
+    try {
+      await runBatch(stmts);
+    } catch {
+      // A prior partial run may have added an additive column already; apply what is missing and record the version.
+      for (const sql of migration.statements) {
+        try { await db.prepare(sql).run(); } catch (err) { if (!/duplicate column name/i.test(String(err?.message ?? err))) throw err; }
+      }
+      await marker().run();
+    }
   }
   // Seed reference data (idempotent: INSERT OR REPLACE keeps reference rows current).
   const seeded = await db.prepare("SELECT value FROM app_config WHERE key = 'seed_version'").first();
   const { SEED_VERSION, MUSCLES, EXERCISES, EXERCISE_MUSCLES, FOODS } = await import('./seed.mjs');
   if (!seeded || Number(seeded.value) < SEED_VERSION) {
+    const seedStmts = [];
+    if (seeded) seedStmts.push(db.prepare('DELETE FROM exercise_muscles'));
     for (const m of MUSCLES) {
-      await db.prepare('INSERT OR REPLACE INTO muscles (id, name, common, region) VALUES (?, ?, ?, ?)').bind(m.id, m.name, m.common, m.region).run();
+      seedStmts.push(db.prepare('INSERT OR REPLACE INTO muscles (id, name, common, region) VALUES (?, ?, ?, ?)').bind(m.id, m.name, m.common, m.region));
     }
     for (const e of EXERCISES) {
-      await db.prepare('INSERT OR REPLACE INTO exercises (id, name, category, pattern, difficulty, equipment, location, primary_muscles, secondary_muscles, stabilizers, sets_reps, rest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(e.id, e.name, e.category, e.pattern, e.difficulty, JSON.stringify(e.equipment), JSON.stringify(e.location), JSON.stringify(e.primary), JSON.stringify(e.secondary), JSON.stringify(e.stabilizers ?? []), e.setsReps ?? '', e.rest ?? '').run();
+      seedStmts.push(db.prepare('INSERT OR REPLACE INTO exercises (id, name, category, pattern, difficulty, equipment, location, primary_muscles, secondary_muscles, stabilizers, sets_reps, rest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(e.id, e.name, e.category, e.pattern, e.difficulty, JSON.stringify(e.equipment), JSON.stringify(e.location), JSON.stringify(e.primary), JSON.stringify(e.secondary), JSON.stringify(e.stabilizers ?? []), e.setsReps ?? '', e.rest ?? ''));
     }
-    if (seeded) await db.prepare('DELETE FROM exercise_muscles').run();
     for (const row of EXERCISE_MUSCLES) {
-      await db.prepare('INSERT OR IGNORE INTO exercise_muscles (exercise_id, muscle_id, role) VALUES (?, ?, ?)').bind(row.e, row.m, row.r).run();
+      seedStmts.push(db.prepare('INSERT OR IGNORE INTO exercise_muscles (exercise_id, muscle_id, role) VALUES (?, ?, ?)').bind(row.e, row.m, row.r));
     }
     for (const f of FOODS) {
-      await db.prepare('INSERT OR REPLACE INTO foods (id, name, category, unit, protein_g, carbs_g, fat_g, calories, price_inr, veg, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(f.id, f.name, f.category, f.unit, f.proteinG, f.carbsG, f.fatG, f.calories, f.priceInr, f.veg ? 1 : 0, JSON.stringify(f.tags ?? [])).run();
+      seedStmts.push(db.prepare('INSERT OR REPLACE INTO foods (id, name, category, unit, protein_g, carbs_g, fat_g, calories, price_inr, veg, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(f.id, f.name, f.category, f.unit, f.proteinG, f.carbsG, f.fatG, f.calories, f.priceInr, f.veg ? 1 : 0, JSON.stringify(f.tags ?? [])));
     }
-    await db.prepare("INSERT INTO app_config (key, value) VALUES ('seed_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SEED_VERSION)).run();
+    seedStmts.push(db.prepare("INSERT INTO app_config (key, value) VALUES ('seed_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SEED_VERSION)));
+    const CHUNK = 150;
+    for (let i = 0; i < seedStmts.length; i += CHUNK) await runBatch(seedStmts.slice(i, i + CHUNK));
+  }
+  // Default launch configuration: Open Access Mode, no monetization, no ads.
+  // INSERT OR IGNORE keeps every change made from the owner dashboard.
+  const defaults = [
+    ['access_mode', 'open'],
+    ['monetization_enabled', '0'],
+    ['ads_enabled', '0'],
+    ['trial_days', '0'],
+    ['feature_tiers', '{}'],
+    ['announcement', ''],
+    ['testing_simulation', '{}'],
+  ];
+  for (const [key, value] of defaults) {
+    await db.prepare('INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)').bind(key, value).run();
   }
 }
 
 export async function ensureSchema(env) {
-  // Cache per DB binding so several databases in one process (for example tests) each get their own schema.
+  // Cache a boolean per DB binding, never an in-flight promise: Cloudflare Workers forbids
+  // awaiting a promise that was created by a different request. Each isolate runs the
+  // idempotent migrations once; concurrent cold-start requests are safe because every
+  // statement is IF NOT EXISTS or tolerates an existing column.
   const key = env?.DB ?? env;
-  let ready = schemaReady.get(key);
-  if (!ready) {
-    ready = run(env).catch((err) => {
-      schemaReady.delete(key);
-      throw err;
-    });
-    schemaReady.set(key, ready);
+  if (schemaReady.get(key) === true) return;
+  try {
+    await run(env);
+    schemaReady.set(key, true);
+  } catch (err) {
+    schemaReady.delete(key);
+    throw err;
   }
-  return ready;
 }

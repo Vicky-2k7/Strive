@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Go } from '../App';
 import { Badge, Btn, Card, Empty, Icon, PageHeader, ProgressBar, SectionTitle, Stat } from '../components/ui';
 import { HEAT_COLORS, HEAT_STATUS_LABEL, buildHeatmap, buildStrength, muscleStats, weeklyTargets, type HeatStatus } from '../lib/analytics';
-import { isPro, useApp } from '../lib/store';
+import { hasFeature, useApp } from '../lib/store';
 
 const FILTERS: { id: 'all' | HeatStatus; label: string }[] = [
   { id: 'all', label: 'All' }, { id: 'neglected', label: 'Neglected' }, { id: 'below', label: 'Below target' }, { id: 'onTarget', label: 'On target' }, { id: 'above', label: 'Above' }, { id: 'none', label: 'No data' },
@@ -30,7 +30,7 @@ export default function MuscleIntelScreen({ go }: { go: Go }) {
     return list;
   }, [ms.stats, filter, sortBy]);
 
-  if (!isPro()) {
+  if (!hasFeature('muscle_intel')) {
     return (
       <div className="space-y-4">
         <PageHeader title="Muscle Intelligence" sub="See exactly which muscles you train, which you neglect, and how your plan compares with your real training." />

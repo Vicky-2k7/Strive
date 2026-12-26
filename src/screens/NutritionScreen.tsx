@@ -4,7 +4,7 @@ import type { MealPlanResult } from '../types';
 import { Badge, Btn, Card, Empty, Field, Notice, PageHeader, ProgressBar, SectionTitle, Stat, inputCls } from '../components/ui';
 import { dayKey, todayNutritionTotals } from '../lib/analytics';
 import { COOKING_OPTIONS, DIET_PREFERENCES, FOODS, FOOD_BY_ID, MEALS, RESTRICTIONS, foodsForDiet, macroTargets } from '../lib/nutrition';
-import { ApiError, addNutrition, deleteNutrition, isPro, planMeal, toast, useApp } from '../lib/store';
+import { ApiError, addNutrition, deleteNutrition, hasFeature, planMeal, toast, useApp } from '../lib/store';
 
 export default function NutritionScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -16,7 +16,7 @@ export default function NutritionScreen({ go }: { go: Go }) {
   const [busy, setBusy] = useState(false);
   const targets = macroTargets(s.profile);
   const totals = todayNutritionTotals(s.nutrition, date);
-  const pro = isPro();
+  const pro = hasFeature('meal_planner');
   const diet = s.profile?.dietPreference ?? 'veg';
   const allowed = useMemo(() => foodsForDiet(diet, s.profile?.foodRestrictions ?? []), [diet, s.profile?.foodRestrictions]);
   const food = FOOD_BY_ID[foodId] ?? allowed[0] ?? FOODS[0];

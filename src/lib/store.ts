@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type {
-  ActivityItem, AppUser, BodyWeightLog, Challenge, ChallengeRankRow, Entitlement, LeaderRow, MealPlanResult, Measurement, NotificationItem, NutritionLog,
+  AccessInfo, ActivityItem, AdminOverview, AppUser, BodyWeightLog, Challenge, ChallengeRankRow, Entitlement, LeaderRow, MealPlanResult, Measurement, NotificationItem, NutritionLog,
   PersonLite, PhotoMeta, Pricing, Profile, Program, RecoveryLog, SessionDoc, UserSettings,
 } from '../types';
 
@@ -28,6 +28,7 @@ export interface AppState {
   notifications: NotificationItem[];
   entitlement: Entitlement;
   pricing: Pricing;
+  access: AccessInfo | null;
   invite: { code: string } | null;
   offlineCount: number;
   syncing: boolean;
@@ -40,13 +41,16 @@ const CACHE_KEY = 'strive-cache-v2';
 const QUEUE_KEY = 'strive-queue-v2';
 const LEGACY_KEY = 'strive-state-v1';
 
-const defaultSettings: UserSettings = { theme: 'dark', privacy: { shareActivity: true, profileVisible: true, shareWeight: false, sharePhotos: false } };
+const defaultSettings: UserSettings = {
+  theme: 'dark', privacy: { shareActivity: true, profileVisible: true, shareWeight: false, sharePhotos: false },
+  notifications: { buddy: true, challenges: true, billing: true, records: true, reports: true, reminders: true },
+};
 const defaultPricing: Pricing = { currency: 'INR', monthlyInr: 149, yearlyInr: 999, note: '' };
 
 let state: AppState = {
   phase: 'loading', user: null, profile: null, settings: defaultSettings, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [],
   nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [],
-  entitlement: { plan: 'free', active: true }, pricing: defaultPricing, invite: null, offlineCount: 0, syncing: false, toast: null, error: null, lastNewPRs: [],
+  entitlement: { plan: 'free', active: true }, pricing: defaultPricing, access: null, invite: null, offlineCount: 0, syncing: false, toast: null, error: null, lastNewPRs: [],
 };
 const listeners = new Set<() => void>();
 function emit() { listeners.forEach((l) => l()); }
@@ -86,8 +90,8 @@ export async function api<T = Record<string, unknown>>(path: string, method = 'G
 
 function cacheState() {
   try {
-    const { user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, invite } = state;
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, invite }));
+    const { user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite } = state;
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite }));
   } catch { /* storage full or blocked */ }
 }
 function readCache(): Partial<AppState> | null {
@@ -123,7 +127,7 @@ function applyBootstrap(data: Record<string, unknown>) {
     nutrition: (data.nutrition as NutritionLog[]) ?? [], recovery: (data.recovery as RecoveryLog[]) ?? [],
     friends: (data.friends as PersonLite[]) ?? [], incoming: (data.incoming as PersonLite[]) ?? [], outgoing: (data.outgoing as PersonLite[]) ?? [], blocked: (data.blocked as PersonLite[]) ?? [],
     activity: (data.activity as ActivityItem[]) ?? [], challenges: (data.challenges as Challenge[]) ?? [], notifications: (data.notifications as NotificationItem[]) ?? [],
-    entitlement: (data.entitlement as Entitlement) ?? { plan: 'free', active: true }, pricing: (data.pricing as Pricing) ?? defaultPricing, invite: (data.invite as { code: string }) ?? null,
+    entitlement: (data.entitlement as Entitlement) ?? { plan: 'free', active: true }, pricing: (data.pricing as Pricing) ?? defaultPricing, access: (data.access as AccessInfo) ?? null, invite: (data.invite as { code: string }) ?? null,
     offlineCount: queue.length, error: null,
   });
 }
@@ -190,7 +194,7 @@ export async function recoverPassword(email: string, recoveryCode: string, newPa
 export async function signOut() {
   try { await api('/api/auth/logout', 'POST', {}); } catch { /* offline */ }
   try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
-  state = { ...state, phase: 'auth', user: null, profile: null, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [], nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [], invite: null, offlineCount: 0 };
+  state = { ...state, phase: 'auth', user: null, profile: null, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [], nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [], entitlement: { plan: 'free', active: true }, access: null, invite: null, offlineCount: 0 };
   emit();
 }
 export function legacyLocalDataPresent(): boolean {
@@ -336,6 +340,55 @@ export async function planMeal(input: Record<string, unknown>) {
 }
 export function isPro(): boolean {
   return state.entitlement?.plan === 'pro' && state.entitlement?.active !== false;
+}
+// Server-controlled feature allocation. Entitlement.features is computed on the server for the
+// current mode (Open Access, Freemium or Testing) and the account's verified plan.
+export function hasFeature(feature: string): boolean {
+  const e = state.entitlement;
+  if (e?.features && feature in e.features) return !!e.features[feature];
+  return e?.plan === 'pro' && e?.active !== false;
+}
+export async function submitFeedback(input: { category: string; message: string; contact?: string }) {
+  return api<{ ok: boolean; id: string }>('/api/feedback', 'POST', input);
+}
+export async function submitContact(input: { name: string; email: string; message: string }) {
+  return api<{ ok: boolean }>('/api/contact', 'POST', input);
+}
+export async function redeemPromo(code: string) {
+  await api('/api/promo/redeem', 'POST', { code });
+  await refreshBootstrap();
+}
+export async function restoreSubscription() {
+  const res = await api<{ entitlement: Entitlement; restored: boolean; note: string }>('/api/subscription/restore', 'POST', {});
+  await refreshBootstrap();
+  return res;
+}
+export async function trackUsage(feature: string) {
+  try { await api('/api/usage', 'POST', { feature }); } catch { /* usage tracking must never block the UI */ }
+}
+export async function fetchPublicAccess() {
+  return api<{ access: AccessInfo; pricing: Pricing }>('/api/access');
+}
+export async function adminOverview() {
+  return api<AdminOverview>('/api/admin/overview');
+}
+export async function adminUpdateConfig(patch: Record<string, unknown>) {
+  return api<{ config: AdminOverview['config']; access: AccessInfo }>('/api/admin/config', 'PUT', patch);
+}
+export async function adminSimulate(plan: 'free' | 'pro' | 'off', userId?: string) {
+  return api<{ ok: boolean; simulation: Record<string, string>; entitlement?: Entitlement }>('/api/admin/simulate', 'POST', { plan, userId });
+}
+export async function adminCreatePromo(input: { code?: string; days: number; maxUses: number }) {
+  return api<{ promo: AdminOverview['promos'][number] }>('/api/admin/promo', 'POST', input);
+}
+export async function adminUpdatePromo(id: string, active: boolean) {
+  return api('/api/admin/promo/' + encodeURIComponent(id), 'PUT', { active });
+}
+export async function adminGrantPromo(identifier: string, days: number) {
+  return api<{ ok: boolean; username: string; until: string }>('/api/admin/promo/grant', 'POST', { identifier, days });
+}
+export async function adminSetFeedback(id: string, status: 'new' | 'reviewed' | 'closed') {
+  return api('/api/admin/feedback/' + encodeURIComponent(id), 'PUT', { status });
 }
 export async function downloadExport() {
   const data = await api<Record<string, unknown>>('/api/me/export');

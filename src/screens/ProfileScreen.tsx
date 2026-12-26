@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { Go } from '../App';
 import type { Equipment, Profile } from '../types';
 import { Btn, Card, Chip, Field, Notice, PageHeader, SectionTitle, Toggle, inputCls } from '../components/ui';
@@ -6,8 +6,17 @@ import { EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATI
 import { DIET_PREFERENCES, COOKING_OPTIONS, RESTRICTIONS } from '../lib/nutrition';
 import { cmToFeetIn, feetInToCm, kgToLb, lbToKg } from '../lib/fitness';
 import {
-  ApiError, applyTheme, deleteAccount, downloadExport, importLegacyData, isPro, legacyLocalDataPresent, saveProfile, saveSettings, signOut, toast, useApp,
+  ApiError, applyTheme, deleteAccount, downloadExport, importLegacyData, isPro, legacyLocalDataPresent, saveProfile, saveSettings, signOut, submitFeedback, toast, useApp,
 } from '../lib/store';
+
+const NOTIFICATION_ROWS: { key: 'buddy' | 'challenges' | 'billing' | 'records' | 'reports' | 'reminders'; label: string }[] = [
+  { key: 'buddy', label: 'Gym Buddy activity and friend requests' },
+  { key: 'challenges', label: 'Challenge updates and results' },
+  { key: 'billing', label: 'Plan and access announcements' },
+  { key: 'records', label: 'Personal records' },
+  { key: 'reports', label: 'Weekly progress reports' },
+  { key: 'reminders', label: 'Workout and streak reminders' },
+];
 
 export default function ProfileScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -170,6 +179,17 @@ export default function ProfileScreen({ go }: { go: Go }) {
       </Card>
 
       <Card>
+        <SectionTitle>Notifications</SectionTitle>
+        <p className="text-[11px] leading-relaxed text-steel">Choose which in-app notification categories you receive. Turn categories off at any time. Messages are plain and never guilt-based. Push notifications to the phone are not connected yet; these switches apply to in-app notifications now and will apply to push when it is added.</p>
+        <div className="mt-2 space-y-1">
+          {NOTIFICATION_ROWS.map((row) => (
+            <Toggle key={row.key} label={row.label} checked={s.settings.notifications?.[row.key] !== false}
+              onChange={(v) => void saveSettings({ ...s.settings, notifications: { ...s.settings.notifications, [row.key]: v } }).then(() => toast('Notification preference saved.')).catch(() => toast('Could not save notification preferences.'))} />
+          ))}
+        </div>
+      </Card>
+
+      <Card>
         <SectionTitle>Your data</SectionTitle>
         <div className="flex flex-wrap gap-2">
           <Btn variant="outline" className="flex-1" onClick={() => void downloadExport().then(() => toast('Export downloaded. It contains all your STRIVE data.')).catch((err) => toast(err instanceof Error ? err.message : 'Export failed.'))}>Export my data (JSON)</Btn>
@@ -190,7 +210,53 @@ export default function ProfileScreen({ go }: { go: Go }) {
           )}
         </div>
       </Card>
+      <FeedbackCard />
       <Notice tone="warn">STRIVE is a fitness tracker and information tool. It does not diagnose, treat or cure any condition. Speak to a qualified health professional for medical advice.</Notice>
     </div>
+  );
+}
+
+function FeedbackCard() {
+  const [category, setCategory] = useState('general');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr(null);
+    try {
+      await submitFeedback({ category, message: message.trim() });
+      setSent(true); setMessage('');
+    } catch (error) { setErr(error instanceof Error ? error.message : 'Could not send feedback.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card>
+      <SectionTitle>Send feedback to the STRIVE team</SectionTitle>
+      <p className="text-xs leading-relaxed text-silver">Found a bug or have an idea? Messages go to the owner dashboard. Do not include passwords, recovery codes or medical details.</p>
+      {sent ? (
+        <div className="mt-2 space-y-2">
+          <Notice tone="success">Thank you. Your feedback was sent.</Notice>
+          <Btn variant="outline" onClick={() => setSent(false)}>Send more feedback</Btn>
+        </div>
+      ) : (
+        <form className="mt-2 space-y-2" onSubmit={(e) => void send(e)}>
+          {err && <Notice tone="error">{err}</Notice>}
+          <Field label="Category">
+            <select className={inputCls} value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="general">General</option>
+              <option value="bug">Bug report</option>
+              <option value="feature">Feature idea</option>
+              <option value="billing">Plans and billing</option>
+              <option value="privacy">Privacy</option>
+              <option value="other">Other</option>
+            </select>
+          </Field>
+          <Field label="Message"><textarea className={inputCls} rows={3} value={message} onChange={(e) => setMessage(e.target.value)} required minLength={5} maxLength={2000} /></Field>
+          <Btn type="submit" variant="outline" disabled={busy || message.trim().length < 5}>{busy ? 'Sending…' : 'Send feedback'}</Btn>
+        </form>
+      )}
+    </Card>
   );
 }

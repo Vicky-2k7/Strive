@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Go } from '../App';
 import { Badge, Btn, Card, Field, LineChart, Notice, PageHeader, SectionTitle, Stat, inputCls } from '../components/ui';
 import { addDays, dayKey, recoveryScore } from '../lib/analytics';
-import { saveRecovery, toast, useApp, isPro } from '../lib/store';
+import { saveRecovery, toast, useApp, hasFeature } from '../lib/store';
 
 export default function RecoveryScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -16,7 +16,7 @@ export default function RecoveryScreen({ go }: { go: Go }) {
   const [fatigue, setFatigue] = useState(existing?.fatigue ?? 3);
   const [notes, setNotes] = useState(existing?.notes ?? '');
   const [busy, setBusy] = useState(false);
-  const pro = isPro();
+  const pro = hasFeature('recovery_trends');
   const logs = useMemo(() => [...s.recovery].sort((a, b) => b.date.localeCompare(a.date)), [s.recovery]);
   const latest = logs[0];
   const latestScore = latest ? recoveryScore(latest) : null;

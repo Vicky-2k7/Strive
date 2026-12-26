@@ -3,7 +3,7 @@ import type { Go } from '../App';
 import { Badge, Btn, Card, Empty, Field, Icon, LineChart, Notice, PageHeader, ProgressBar, SectionTitle, Stat, inputCls } from '../components/ui';
 import { dayKey, weightTrend, calorieTarget } from '../lib/analytics';
 import { formatWeight } from '../lib/fitness';
-import { ApiError, deletePhoto, fetchPhotoData, isPro, logMeasurement, logWeight, toast, uploadPhoto, useApp } from '../lib/store';
+import { ApiError, deletePhoto, fetchPhotoData, hasFeature, logMeasurement, logWeight, toast, uploadPhoto, useApp } from '../lib/store';
 
 async function fileToDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -17,6 +17,7 @@ async function fileToDataUrl(file: File): Promise<string> {
 
 export default function PhysiqueScreen({ go }: { go: Go }) {
   const s = useApp();
+  const pro = hasFeature('progress_photos');
   const units = s.profile?.units ?? 'metric';
   const now = new Date();
   const [date, setDate] = useState(dayKey(now));
@@ -163,14 +164,14 @@ export default function PhysiqueScreen({ go }: { go: Go }) {
         </Card>
 
         <Card>
-          <SectionTitle action={!isPro() ? <Badge tone="pro">Pro</Badge> : undefined}>Progress photos (private)</SectionTitle>
+          <SectionTitle action={!pro ? <Badge tone="pro">Pro</Badge> : undefined}>Progress photos (private)</SectionTitle>
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Date"><input type="date" className={inputCls} value={photoDate} max={dayKey(now)} onChange={(e) => setPhotoDate(e.target.value)} /></Field>
             <Field label="Label (optional)"><input className={inputCls} value={photoLabel} onChange={(e) => setPhotoLabel(e.target.value.slice(0, 40))} placeholder="Front relaxed, morning" /></Field>
           </div>
-          <label className={`mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line px-3 py-3 text-xs font-semibold text-silver hover:border-accent ${!isPro() ? 'opacity-60' : ''}`}>
-            <Icon name="camera" size={16} /> {isPro() ? 'Choose a photo to upload' : 'Photo uploads are part of STRIVE Pro'}
-            <input type="file" accept="image/*" className="hidden" disabled={!isPro() || busy} onChange={(e) => { void onPhoto(e.target.files?.[0] ?? null); e.target.value = ''; }} aria-label="Upload progress photo" />
+          <label className={`mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line px-3 py-3 text-xs font-semibold text-silver hover:border-accent ${!pro ? 'opacity-60' : ''}`}>
+            <Icon name="camera" size={16} /> {pro ? 'Choose a photo to upload' : 'Photo uploads are part of STRIVE Pro'}
+            <input type="file" accept="image/*" className="hidden" disabled={!pro || busy} onChange={(e) => { void onPhoto(e.target.files?.[0] ?? null); e.target.value = ''; }} aria-label="Upload progress photo" />
           </label>
           {s.photos.length === 0 ? <p className="mt-2 text-[11px] text-steel">No photos yet. Photos are stored privately and are never shared with friends or included in public data.</p> : (
             <div className="mt-3 grid grid-cols-3 gap-2">

@@ -132,9 +132,19 @@ export interface PrivacySettings {
   sharePhotos: false;
 }
 
+export interface NotificationSettings {
+  buddy: boolean;
+  challenges: boolean;
+  billing: boolean;
+  records: boolean;
+  reports: boolean;
+  reminders: boolean;
+}
+
 export interface UserSettings {
   theme: 'dark' | 'light';
   privacy: PrivacySettings;
+  notifications: NotificationSettings;
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +219,7 @@ export interface PhotoMeta { id: string; date: string; label?: string; mime: str
 export interface NutritionLog { id: string; date: string; meal: string; foodId?: string; name: string; qty: number; calories: number; proteinG: number; carbsG: number; fatG: number; costInr?: number }
 export interface RecoveryLog { id: string; date: string; sleepHours?: number; sleepQuality?: number; soreness?: number; fatigue?: number; notes?: string }
 
-export interface AppUser { id: string; email: string | null; username: string; name: string; isGuest: boolean; createdAt?: string }
+export interface AppUser { id: string; email: string | null; username: string; name: string; isGuest: boolean; isOwner?: boolean; createdAt?: string }
 export interface PersonLite { id: string; username: string; name: string }
 export interface ActivityItem { id: string; userId: string; username: string; name: string; type: string; text: string; createdAt: string }
 export interface Challenge {
@@ -227,8 +237,25 @@ export interface Challenge {
 }
 export interface ChallengeRankRow { userId: string; username: string; name: string; isMe: boolean; score: number; workouts: number; consistencyPct: number; improvementPct: number; coveragePct: number }
 export interface NotificationItem { id: string; type: string; title: string; body: string; readAt?: string | null; createdAt: string }
-export interface Entitlement { plan: 'free' | 'pro'; active: boolean; source?: string | null; currentPeriodEnd?: string | null }
-export interface Pricing { currency: string; monthlyInr: number; yearlyInr: number; note: string }
+export type AccessMode = 'open' | 'freemium' | 'testing';
+export interface Entitlement {
+  plan: 'free' | 'pro'; active: boolean; source?: string | null; currentPeriodEnd?: string | null;
+  mode?: AccessMode; simulated?: boolean; features?: Record<string, boolean>; adsEnabled?: boolean; trialDays?: number; isOwner?: boolean;
+}
+export interface Pricing { currency: string; monthlyInr: number; yearlyInr: number; note: string; trialDays?: number }
+export interface FeatureDef { key: string; label: string; tier: 'free' | 'pro' }
+export interface AccessInfo {
+  mode: AccessMode; configuredMode: AccessMode; monetizationEnabled: boolean; adsEnabled: boolean; trialDays: number; announcement: string; features: FeatureDef[];
+}
+export interface AdminOverview {
+  config: { accessMode: AccessMode; effectiveMode: AccessMode; monetizationEnabled: boolean; adsEnabled: boolean; trialDays: number; featureTiers: Record<string, 'free' | 'pro'>; announcement: string; simulation: Record<string, string>; features: { key: string; label: string }[]; pricing: { monthlyInr: number; yearlyInr: number; trialDays: number; currency: string } };
+  stats: { usersTotal: number; guests: number; registered: number; newUsers30d: number; activeUsers7d: number; activeUsers30d: number; workoutsTotal: number; workouts7d: number; workoutsPerActiveUser7d: number; returningPct: number | null; proSubscribers: number; mode: AccessMode };
+  usage: { feature: string; uses: number; users: number }[];
+  ai: { requests: number; costInr: number; note: string };
+  feedback: { total: number; open: number; recent: { id: string; user_id: string | null; name: string | null; contact: string | null; category: string; message: string; status: string; created_at: string; username?: string | null }[] };
+  promos: { id: string; code: string; plan: string; days: number; maxUses: number; uses: number; active: boolean; createdAt: string }[];
+  users: { id: string; username: string; name: string; email: string | null; role: string; isGuest: boolean; createdAt: string }[];
+}
 export interface LeaderRow { id: string; username: string; name: string; isMe: boolean; score: number; workouts: number; expected: number; consistencyPct: number; improvementPct: number; coveragePct: number }
 
 export interface MealPlanResult {

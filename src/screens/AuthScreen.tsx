@@ -93,6 +93,13 @@ export default function AuthScreen() {
           )}
         </div>
         <p className="mt-4 text-center text-[11px] leading-relaxed text-steel">Your body weight, photos, medical notes and nutrition stay private by default. STRIVE gives general fitness guidance, not medical advice.</p>
+        <p className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1 text-center text-[11px] text-steel">
+          <a className="underline hover:text-bone" href="#/welcome">About STRIVE</a>
+          <a className="underline hover:text-bone" href="#/privacy">Privacy</a>
+          <a className="underline hover:text-bone" href="#/terms">Terms</a>
+          <a className="underline hover:text-bone" href="#/support">Support</a>
+          <a className="underline hover:text-bone" href="#/download">Download</a>
+        </p>
       </div>
     </div>
   );

@@ -4,7 +4,7 @@ import type { Challenge, ChallengeRankRow, LeaderRow, PersonLite } from '../type
 import { Badge, Btn, Card, Empty, Field, Icon, Notice, PageHeader, SectionTitle, Stat, Tabs, inputCls } from '../components/ui';
 import { addDays, dayKey } from '../lib/analytics';
 import {
-  ApiError, createChallenge, fetchChallengeDetail, fetchLeaderboard, friendAction, friendSummary, isPro, joinChallenge, searchUsers, toast, useApp,
+  ApiError, createChallenge, fetchChallengeDetail, fetchLeaderboard, friendAction, friendSummary, hasFeature, joinChallenge, searchUsers, toast, useApp,
 } from '../lib/store';
 
 type Tab = 'friends' | 'leaderboard' | 'challenges';
@@ -48,7 +48,7 @@ export default function GymBroScreen({ go, challengeId, initialTab = 'friends' }
   const [cDesc, setCDesc] = useState('');
   const [cPeople, setCPeople] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
-  const pro = isPro();
+  const pro = hasFeature('custom_challenges');
 
   useEffect(() => {
     if (!challengeId) { setDetail(null); return; }

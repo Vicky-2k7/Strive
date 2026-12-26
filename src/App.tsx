@@ -1,5 +1,5 @@
 import { Component, type ReactNode, useEffect, useState } from 'react';
-import { init, isPro, signOut, toast, useApp, applyTheme, refreshBootstrap, flushQueue, saveSettings } from './lib/store';
+import { init, isPro, hasFeature, signOut, toast, useApp, applyTheme, refreshBootstrap, flushQueue, saveSettings } from './lib/store';
 import { Icon, type IconName } from './components/ui';
 import AuthScreen from './screens/AuthScreen';
 import OnboardingScreen from './screens/OnboardingScreen';
@@ -22,8 +22,12 @@ import AcademyScreen from './screens/AcademyScreen';
 import ProfileScreen from './screens/ProfileScreen';
 import SubscriptionScreen from './screens/SubscriptionScreen';
 import NotificationsPanel from './screens/NotificationsPanel';
+import AdminScreen from './screens/AdminScreen';
+import PublicSiteScreen from './screens/PublicSiteScreen';
 
 export type Go = (path: string) => void;
+
+const PUBLIC_ROOTS = ['welcome', 'privacy', 'terms', 'support', 'download'];
 
 function useHash(): [string, Go] {
   const read = () => (window.location.hash || '#/home').replace(/^#\/?/, '') || 'home';
@@ -42,16 +46,16 @@ function useHash(): [string, Go] {
 
 const BOTTOM: { path: string; label: string; icon: IconName; match: string[] }[] = [
   { path: 'home', label: 'Home', icon: 'home', match: ['home'] },
-  { path: 'train', label: 'Train', icon: 'train', match: ['train', 'workout', 'exercises', 'exercise'] },
   { path: 'anatomy', label: 'Anatomy', icon: 'anatomy', match: ['anatomy'] },
+  { path: 'train', label: 'Workout', icon: 'train', match: ['train', 'workout', 'exercises', 'exercise'] },
   { path: 'progress', label: 'Progress', icon: 'progress', match: ['progress', 'strength', 'physique', 'reports', 'muscle-intel', 'recovery', 'nutrition'] },
-  { path: 'gymbro', label: 'Gym Bro', icon: 'social', match: ['gymbro', 'challenges', 'challenge'] },
+  { path: 'profile', label: 'Profile', icon: 'profile', match: ['profile'] },
 ];
 
-const SIDE: { section: string; items: { path: string; label: string; icon: IconName; pro?: boolean }[] }[] = [
+const SIDE: { section: string; items: { path: string; label: string; icon: IconName; pro?: boolean; feature?: string }[] }[] = [
   { section: 'Daily', items: [
     { path: 'home', label: 'Dashboard', icon: 'home' },
-    { path: 'coach', label: 'Adaptive Coach', icon: 'coach', pro: true },
+    { path: 'coach', label: 'Adaptive Coach', icon: 'coach', pro: true, feature: 'adaptive_coach' },
     { path: 'notifications', label: 'Notifications', icon: 'bell' },
   ] },
   { section: 'Understand', items: [
@@ -62,15 +66,15 @@ const SIDE: { section: string; items: { path: string; label: string; icon: IconN
   { section: 'Train', items: [
     { path: 'train', label: 'Workout Planner', icon: 'train' },
     { path: 'workout', label: 'Live Workout', icon: 'play' },
-    { path: 'reports', label: 'Weekly & Monthly', icon: 'reports' },
-    { path: 'muscle-intel', label: 'Muscle Intelligence', icon: 'strength', pro: true },
+    { path: 'reports', label: 'Weekly & Monthly', icon: 'reports', pro: true, feature: 'advanced_reports' },
+    { path: 'muscle-intel', label: 'Muscle Intelligence', icon: 'strength', pro: true, feature: 'muscle_intel' },
   ] },
   { section: 'Track', items: [
     { path: 'progress', label: 'Progress Hub', icon: 'progress' },
     { path: 'strength', label: 'Strength & Lifts', icon: 'strength' },
     { path: 'physique', label: 'Body & Physique', icon: 'scale' },
-    { path: 'nutrition', label: 'Nutrition & Budget', icon: 'nutrition', pro: true },
-    { path: 'recovery', label: 'Recovery Centre', icon: 'recovery', pro: true },
+    { path: 'nutrition', label: 'Nutrition & Budget', icon: 'nutrition', pro: true, feature: 'meal_planner' },
+    { path: 'recovery', label: 'Recovery Centre', icon: 'recovery', pro: true, feature: 'recovery_trends' },
   ] },
   { section: 'Compete', items: [
     { path: 'gymbro', label: 'Gym Bro', icon: 'social' },
@@ -115,6 +119,11 @@ export default function App() {
     try { const raw = localStorage.getItem('strive-cache-v2'); if (raw) { const t = JSON.parse(raw)?.settings?.theme; if (t) applyTheme(t); } } catch { /* ignore */ }
   }, []);
 
+  const publicRoot = path.split('/')[0];
+  if (PUBLIC_ROOTS.includes(publicRoot)) {
+    return <PublicSiteScreen page={publicRoot as 'welcome' | 'privacy' | 'terms' | 'support' | 'download'} />;
+  }
+
   if (splash || s.phase === 'loading') {
     return (
       <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6">
@@ -129,7 +138,7 @@ export default function App() {
     return <div className="min-h-full bg-ink"><OnboardingScreen go={go} /></div>;
   }
 
-  const root = path.split('/')[0];
+  const root = publicRoot;
   const exerciseId = root === 'exercise' ? decodeURIComponent(path.split('/')[1] ?? '') : null;
   const challengeId = root === 'challenge' ? decodeURIComponent(path.split('/')[1] ?? '') : null;
   const unread = s.notifications.filter((n) => !n.readAt).length;
@@ -154,6 +163,7 @@ export default function App() {
   else if (root === 'academy') content = <AcademyScreen go={go} />;
   else if (root === 'profile') content = <ProfileScreen go={go} />;
   else if (root === 'subscription') content = <SubscriptionScreen go={go} />;
+  else if (root === 'admin') content = <AdminScreen go={go} />;
   else content = <HomeScreen go={go} />;
 
   return (
@@ -178,12 +188,21 @@ export default function App() {
                     className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${active ? 'bg-lime/15 text-lime' : 'text-silver hover:bg-charcoal hover:text-bone'}`}>
                     <Icon name={it.icon} size={17} />
                     <span className="flex-1">{it.label}</span>
-                    {it.pro && !isPro() && <span className="text-[9px] font-bold text-steel">PRO</span>}
+                    {it.pro && !hasFeature(it.feature ?? '') && <span className="text-[9px] font-bold text-steel">PRO</span>}
                   </button>
                 );
               })}
             </div>
           ))}
+          {s.user.isOwner && (
+            <div className="mb-3">
+              <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-steel">Owner</p>
+              <button onClick={() => go('admin')} aria-current={root === 'admin' ? 'page' : undefined}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] font-medium transition-colors ${root === 'admin' ? 'bg-lime/15 text-lime' : 'text-silver hover:bg-charcoal hover:text-bone'}`}>
+                <Icon name="lock" size={17} /><span className="flex-1">Owner Admin</span>
+              </button>
+            </div>
+          )}
         </nav>
         <div className="border-t border-line/70 p-3">
           <div className="flex items-center gap-2">
@@ -212,11 +231,16 @@ export default function App() {
                 {grp.items.map((it) => (
                   <button key={it.path} onClick={() => { go(it.path); setSideOpen(false); }}
                     className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm ${root === it.path ? 'bg-lime/15 text-lime' : 'text-silver'}`}>
-                    <Icon name={it.icon} size={18} /><span className="flex-1">{it.label}</span>{it.pro && !isPro() && <span className="text-[9px] font-bold text-steel">PRO</span>}
+                    <Icon name={it.icon} size={18} /><span className="flex-1">{it.label}</span>{it.pro && !hasFeature(it.feature ?? '') && <span className="text-[9px] font-bold text-steel">PRO</span>}
                   </button>
                 ))}
               </div>
             ))}
+            {s.user.isOwner && (
+              <button onClick={() => { go('admin'); setSideOpen(false); }} className={`mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-sm ${root === 'admin' ? 'bg-lime/15 text-lime' : 'text-silver'}`}>
+                <Icon name="lock" size={18} /><span className="flex-1">Owner Admin</span>
+              </button>
+            )}
             <button onClick={() => void signOut()} className="mt-2 flex w-full items-center gap-2 rounded-xl px-2.5 py-2.5 text-sm text-silver"><Icon name="logout" size={18} /> Sign out</button>
           </div>
         </div>
@@ -237,7 +261,7 @@ export default function App() {
                 {s.syncing ? 'Syncing…' : `${s.offlineCount} to sync`}
               </button>
             )}
-            {!isPro() && (
+            {s.entitlement.mode === 'freemium' && !isPro() && (
               <button onClick={() => go('subscription')} className="hidden rounded-full border border-lime/50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-lime sm:block">Go Pro</button>
             )}
             <button aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => go('notifications')} className="relative rounded-lg p-2 text-silver hover:bg-charcoal hover:text-bone">

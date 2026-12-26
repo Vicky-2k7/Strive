@@ -49,9 +49,10 @@ export async function registerUser(env: any) {
   userSeq += 1;
   const n = userSeq;
   const client = makeClient(env);
+  const password = `password-${n}-long`;
   const res = await client.post('/api/auth/register', {
-    email: `user${n}@example.com`, password: `password-${n}-long`, name: `User ${n}`, username: `tester${n}`,
+    email: `user${n}@example.com`, password, name: `User ${n}`, username: `tester${n}`,
   });
   if (res.status !== 201) throw new Error(`register failed: ${res.status} ${JSON.stringify(res.data)}`);
-  return { client, user: res.data.user, recoveryCode: res.data.recoveryCode as string, id: res.data.user.id as string };
+  return { client, user: res.data.user, password, recoveryCode: res.data.recoveryCode as string, id: res.data.user.id as string };
 }

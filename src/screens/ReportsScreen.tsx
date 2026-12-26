@@ -3,7 +3,7 @@ import type { Go } from '../App';
 import { Badge, BarChart, Btn, Card, Empty, Icon, Notice, PageHeader, SectionTitle, Stat } from '../components/ui';
 import { buildReport, dayKey, sessionSets, sessionVolume, HEAT_COLORS, HEAT_STATUS_LABEL } from '../lib/analytics';
 import { EXERCISE_BY_ID } from '../data/metadata';
-import { isPro, useApp } from '../lib/store';
+import { hasFeature, useApp } from '../lib/store';
 
 export default function ReportsScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -11,8 +11,8 @@ export default function ReportsScreen({ go }: { go: Go }) {
   const [period, setPeriod] = useState<'week' | 'month'>('week');
   const [openSession, setOpenSession] = useState<string | null>(null);
   const report = useMemo(() => buildReport(s.sessions, s.profile, s.program, { weights: s.weights, nutrition: s.nutrition, recovery: s.recovery, now, period }), [s.sessions, s.profile, s.program, s.weights, s.nutrition, s.recovery, now, period]);
-  const prs = isPro() ? report.prs : [];
-  const pro = isPro();
+  const pro = hasFeature('advanced_reports');
+  const prs = pro ? report.prs : [];
   const delta = (cur: number, prev: number) => (prev === 0 ? (cur === 1 ? '+100%' : '—') : `${cur - prev >= 0 ? '+' : ''}${Math.round(((cur - prev) / prev) * 100)}%`);
 
   return (

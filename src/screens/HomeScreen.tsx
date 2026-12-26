@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { Go } from '../App';
 import { Badge, Btn, Card, Empty, Icon, PageHeader, ProgressBar, Ring, SectionTitle, Stat } from '../components/ui';
-import { useApp, isPro } from '../lib/store';
+import { useApp, hasFeature } from '../lib/store';
 import {
   buildStrength, calorieTarget, currentStreak, dayKey, heatStatusForStat, muscleStats, proteinTarget, todayPlan, todayNutritionTotals, weekConsistency, weekPlan, weightTrend, recoveryScore, HEAT_COLORS,
 } from '../lib/analytics';
@@ -149,7 +149,7 @@ export default function HomeScreen({ go }: { go: Go }) {
               <p className="mt-0.5 line-clamp-3 text-[11px] leading-relaxed text-steel">{c.detail}</p>
             </div>
           ))}
-          <p className="mt-1 text-[10px] text-steel">Adaptive coaching is {isPro() ? 'active on your Pro plan' : 'free for basic tips; Pro unlocks plan changes and deeper analysis'}.</p>
+          <p className="mt-1 text-[10px] text-steel">Adaptive coaching {hasFeature('adaptive_coach') ? 'is unlocked on your plan, including plan changes and deeper analysis' : 'gives free basic tips; Pro unlocks plan changes and deeper analysis'}.</p>
         </Card>
       </div>
 

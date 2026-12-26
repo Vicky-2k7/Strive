@@ -72,6 +72,19 @@ await send('Page.navigate', { url: `${BASE}/` });
 const results = [];
 const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`); };
 
+// Public marketing website is available without an account.
+await go('welcome');
+check('public website landing page renders', await waitForText(/What is inside/i, 8000) && /Your anatomy\. Your training\. Your progress\./i.test(await bodyText()));
+check('public website shows launch access note', /Open Access/i.test(await bodyText()));
+await go('privacy');
+check('public privacy policy renders', await waitForText(/Privacy policy/i, 4000) && /What STRIVE stores/i.test(await bodyText()));
+await go('terms');
+check('public terms of service renders', await waitForText(/Terms of service/i, 4000) && /Not medical advice/i.test(await bodyText()));
+await go('support');
+check('public support page renders contact form', await waitForText(/Support and contact/i, 4000) && /Send a message/i.test(await bodyText()));
+await go('download');
+check('public download page renders honest availability', await waitForText(/Download STRIVE/i, 4000) && /Available now/i.test(await bodyText()) && /No store download links are active yet/i.test(await bodyText()));
+await go('home');
 await waitForText(/Continue as guest/i, 20000);
 check('auth screen shows guest option', true);
 await click('Continue as guest');
@@ -102,10 +115,14 @@ for (const [route, re] of routes) {
   check(`route ${route}`, !crashed && re.test(text), crashed ? 'error boundary' : '');
 }
 
-// Free plan: meal planner is gated, not faked.
+// Open Access Mode (launch default): every Pro feature is free, so the meal planner is unlocked.
 await go('nutrition');
 const nut = await bodyText();
-check('free user sees Pro gate on budget meal planner', /Unlock with STRIVE Pro/i.test(nut));
+check('open access unlocks the budget meal planner for a new account', !/Unlock with STRIVE Pro/i.test(nut) && /30-day budget meal plan/i.test(nut));
+// The owner dashboard route is guarded for normal users.
+await go('admin');
+await sleep(500);
+check('owner admin route is guarded for non-owner accounts', /Owner access only/i.test(await bodyText()));
 
 // Live workout: mark a set done, finish and save.
 await go('train');
@@ -137,12 +154,11 @@ await sleep(600);
 const rep = await bodyText();
 check('reports show the saved session', /Completed/i.test(rep) && !/Nothing recorded for this period yet/i.test(rep));
 
-// Subscription checkout shows honest unavailable message.
+// Subscription screen: launch uses Open Access Mode, so no upgrade button and no payment request.
 await go('subscription');
-await click('Get Pro');
-await sleep(1200);
+await sleep(400);
 const sub = await bodyText();
-check('checkout reports payments not active, no charge', /not active yet|No payment provider|No charge/i.test(sub));
+check('subscription screen shows Open Access launch and no purchase needed', /Open Access launch/i.test(sub) && /No purchase is needed/i.test(sub) && (await click('Get Pro')) === 'notfound');
 
 console.log('\nConsole errors/exceptions:', errors.length ? `\n${errors.slice(0, 12).join('\n')}` : 'none');
 const failed = results.filter((r) => !r.ok);

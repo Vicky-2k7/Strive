@@ -61,14 +61,21 @@ function cookieHeader(request, token, maxAgeSec) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
   return `strive_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`;
 }
+function ownerEmailMatch(env, email) {
+  const list = String(env.OWNER_EMAILS ?? env.OWNER_EMAIL ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return !!email && list.includes(String(email).trim().toLowerCase());
+}
+function isOwnerAccount(env, row) {
+  return !!row && (row.role === 'owner' || ownerEmailMatch(env, row.email));
+}
 async function currentUser(request, env) {
   const token = getCookie(request, 'strive_session');
   if (!token) return null;
   const hash = await sha256(token);
-  const row = await env.DB.prepare('SELECT u.id, u.email, u.username, u.name, u.is_guest, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.deleted_at IS NULL').bind(hash).first();
+  const row = await env.DB.prepare('SELECT u.id, u.email, u.username, u.name, u.is_guest, u.role, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.deleted_at IS NULL').bind(hash).first();
   if (!row) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) return null;
-  return { id: row.id, email: row.email, username: row.username, name: row.name, isGuest: !!row.is_guest };
+  return { id: row.id, email: row.email, username: row.username, name: row.name, isGuest: !!row.is_guest, isOwner: isOwnerAccount(env, row) };
 }
 async function rateLimit(env, key, limit, windowMs) {
   const now = Date.now();
@@ -92,35 +99,133 @@ async function getProfile(env, userId) {
   const row = await env.DB.prepare('SELECT data FROM profiles WHERE user_id = ?').bind(userId).first();
   return row ? JSON.parse(row.data) : null;
 }
+const NOTIFICATION_PREFS = ['buddy', 'challenges', 'billing', 'records', 'reports', 'reminders'];
 async function getSettings(env, userId) {
   const row = await env.DB.prepare('SELECT data FROM settings WHERE user_id = ?').bind(userId).first();
-  const base = { theme: 'dark', privacy: { shareActivity: true, profileVisible: true, shareWeight: false, sharePhotos: false } };
-  return row ? { ...base, ...JSON.parse(row.data), privacy: { ...base.privacy, ...(JSON.parse(row.data).privacy ?? {}) } } : base;
+  const base = {
+    theme: 'dark', privacy: { shareActivity: true, profileVisible: true, shareWeight: false, sharePhotos: false },
+    notifications: { buddy: true, challenges: true, billing: true, records: true, reports: true, reminders: true },
+  };
+  if (!row) return base;
+  const saved = JSON.parse(row.data ?? '{}');
+  return {
+    ...base, ...saved,
+    privacy: { ...base.privacy, ...(saved.privacy ?? {}) },
+    notifications: { ...base.notifications, ...(saved.notifications ?? {}) },
+  };
 }
 async function getProgram(env, userId) {
   const row = await env.DB.prepare('SELECT data FROM programs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1').bind(userId).first();
   return row ? JSON.parse(row.data) : null;
 }
-async function ensureEntitlement(env, userId) {
+// ---------------------------------------------------------------------------
+// Feature entitlements: Open Access (default), Freemium and Testing modes
+// ---------------------------------------------------------------------------
+const FEATURE_DEFS = [
+  { key: 'muscle_intel', label: 'Advanced muscle intelligence' },
+  { key: 'advanced_heatmap', label: 'Advanced 3D heatmap modes' },
+  { key: 'adaptive_coach', label: 'Adaptive coach plan changes' },
+  { key: 'strength_analytics', label: 'Detailed strength analytics' },
+  { key: 'meal_planner', label: 'Budget meal planner' },
+  { key: 'recovery_trends', label: 'Detailed recovery trends' },
+  { key: 'progress_photos', label: 'Private progress photos' },
+  { key: 'advanced_reports', label: 'Weekly and monthly reports' },
+  { key: 'custom_challenges', label: 'Custom challenge types' },
+];
+const CONFIG_KEYS = ['access_mode', 'monetization_enabled', 'ads_enabled', 'trial_days', 'feature_tiers', 'announcement', 'testing_simulation', 'price_monthly_inr', 'price_yearly_inr'];
+async function getConfig(env) {
+  const rows = await env.DB.prepare(`SELECT key, value FROM app_config WHERE key IN (${CONFIG_KEYS.map(() => '?').join(',')})`).bind(...CONFIG_KEYS).all();
+  const map = Object.fromEntries((rows.results ?? []).map((r) => [r.key, r.value]));
+  const modeRaw = ['open', 'freemium', 'testing'].includes(map.access_mode) ? map.access_mode : 'open';
+  const monetizationEnabled = map.monetization_enabled === '1';
+  let tiers = {};
+  try { tiers = JSON.parse(map.feature_tiers || '{}'); } catch { tiers = {}; }
+  const featureTiers = {};
+  for (const f of FEATURE_DEFS) featureTiers[f.key] = tiers[f.key] === 'free' ? 'free' : 'pro';
+  let simulation = {};
+  try { simulation = JSON.parse(map.testing_simulation || '{}'); } catch { simulation = {}; }
+  if (!simulation || typeof simulation !== 'object' || Array.isArray(simulation)) simulation = {};
+  return {
+    modeRaw,
+    // Paid restrictions only apply when the owner has also enabled monetization.
+    effectiveMode: modeRaw === 'freemium' && !monetizationEnabled ? 'open' : modeRaw,
+    monetizationEnabled,
+    adsEnabled: map.ads_enabled === '1',
+    trialDays: Math.max(0, Math.min(365, Number(map.trial_days) || 0)),
+    featureTiers,
+    announcement: String(map.announcement || '').slice(0, 500),
+    simulation,
+    priceMonthlyInr: map.price_monthly_inr ? Number(map.price_monthly_inr) : null,
+    priceYearlyInr: map.price_yearly_inr ? Number(map.price_yearly_inr) : null,
+  };
+}
+function publicAccess(cfg) {
+  return {
+    mode: cfg.effectiveMode, configuredMode: cfg.modeRaw, monetizationEnabled: cfg.monetizationEnabled,
+    adsEnabled: cfg.effectiveMode === 'freemium' && cfg.adsEnabled, trialDays: cfg.trialDays,
+    announcement: cfg.announcement, features: FEATURE_DEFS.map((f) => ({ key: f.key, label: f.label, tier: cfg.featureTiers[f.key] })),
+  };
+}
+async function ensureEntitlement(env, userOrId) {
+  const userId = typeof userOrId === 'string' ? userOrId : userOrId.id;
   let row = await env.DB.prepare('SELECT * FROM entitlements WHERE user_id = ?').bind(userId).first();
   if (!row) {
     await env.DB.prepare("INSERT OR IGNORE INTO entitlements (user_id, plan, status, updated_at) VALUES (?, 'free', 'active', ?)").bind(userId, nowIso()).run();
     row = { user_id: userId, plan: 'free', status: 'active', source: null, current_period_end: null };
   }
-  const active = row.status === 'active' && (!row.current_period_end || new Date(row.current_period_end).getTime() > Date.now());
-  return { plan: active ? row.plan : 'free', active, source: row.source, currentPeriodEnd: row.current_period_end };
-}
-async function pricing(env) {
-  const rows = await env.DB.prepare("SELECT key, value FROM app_config WHERE key IN ('price_monthly_inr','price_yearly_inr')").all();
-  const map = Object.fromEntries((rows.results ?? []).map((r) => [r.key, Number(r.value)]));
+  const baseActive = row.status === 'active' && (!row.current_period_end || new Date(row.current_period_end).getTime() > Date.now());
+  const basePlan = baseActive ? row.plan : 'free';
+  const cfg = await getConfig(env);
+  let plan = basePlan;
+  let source = baseActive ? row.source : null;
+  let simulated = false;
+  if (cfg.effectiveMode === 'open') {
+    plan = 'pro';
+    if (!(baseActive && basePlan === 'pro')) source = 'open_access';
+  } else if (cfg.effectiveMode === 'testing') {
+    const sim = cfg.simulation[userId];
+    if (sim === 'free' || sim === 'pro') { plan = sim; source = 'testing_simulation'; simulated = true; }
+    else { plan = 'pro'; source = 'open_access'; }
+  }
+  const features = {};
+  for (const f of FEATURE_DEFS) features[f.key] = plan === 'pro' || cfg.featureTiers[f.key] === 'free';
   return {
-    currency: 'INR',
-    monthlyInr: Number(env.PRO_MONTHLY_INR) || map.price_monthly_inr || 149,
-    yearlyInr: Number(env.PRO_YEARLY_INR) || map.price_yearly_inr || 999,
-    note: 'Prices are configurable and can change. Payment provider is not connected yet.',
+    plan, active: true, source, currentPeriodEnd: row.current_period_end ?? null,
+    mode: cfg.effectiveMode, simulated, features,
+    adsEnabled: cfg.effectiveMode === 'freemium' && cfg.adsEnabled, trialDays: cfg.trialDays,
   };
 }
+async function pricing(env) {
+  const cfg = await getConfig(env);
+  return {
+    currency: 'INR',
+    monthlyInr: cfg.priceMonthlyInr || Number(env.PRO_MONTHLY_INR) || 149,
+    yearlyInr: cfg.priceYearlyInr || Number(env.PRO_YEARLY_INR) || 999,
+    trialDays: cfg.trialDays,
+    note: cfg.effectiveMode === 'freemium'
+      ? 'Prices are configurable and can change. Payment provider is not connected yet.'
+      : 'All STRIVE Pro features are free during launch. Shown prices are for future reference only; no payment is collected.',
+  };
+}
+async function logUsage(env, userId, feature, meta = null) {
+  await env.DB.prepare('INSERT INTO usage_events (id, user_id, feature, meta, created_at) VALUES (?, ?, ?, ?, ?)').bind(uid('use'), userId ?? null, String(feature).slice(0, 60), meta ? JSON.stringify(meta).slice(0, 500) : null, nowIso()).run();
+}
+async function notifyAllUsers(env, type, title, body) {
+  const users = await env.DB.prepare('SELECT id FROM users WHERE deleted_at IS NULL').all();
+  for (const u of users.results ?? []) await notify(env, u.id, type, title, body);
+}
+function notificationCategory(type) {
+  if (String(type).startsWith('friend')) return 'buddy';
+  if (type === 'challenge') return 'challenges';
+  if (type === 'billing') return 'billing';
+  if (type === 'pr') return 'records';
+  if (type === 'report') return 'reports';
+  return 'reminders';
+}
 async function notify(env, userId, type, title, body) {
+  // Respect the user's per-category notification settings.
+  const prefs = (await getSettings(env, userId)).notifications ?? {};
+  if (prefs[notificationCategory(type)] === false) return;
   await env.DB.prepare('INSERT INTO notifications (id, user_id, type, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(uid('ntf'), userId, type, title, body, nowIso()).run();
 }
 async function addActivity(env, userId, type, text, refId = null) {
@@ -462,12 +567,13 @@ async function register(request, env) {
   const passHash = await hashPassword(password, salt);
   const recoveryCode = `${randomHex(3)}-${randomHex(3)}-${randomHex(3)}`.toUpperCase();
   const recoveryHash = await sha256(recoveryCode.toUpperCase());
-  await env.DB.prepare('INSERT INTO users (id, email, username, name, pass_hash, pass_salt, recovery_hash, is_guest, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)').bind(id, email, username, name, passHash, salt, recoveryHash, nowIso()).run();
+  const role = ownerEmailMatch(env, email) ? 'owner' : 'user';
+  await env.DB.prepare('INSERT INTO users (id, email, username, name, pass_hash, pass_salt, recovery_hash, is_guest, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)').bind(id, email, username, name, passHash, salt, recoveryHash, role, nowIso()).run();
   await env.DB.prepare("INSERT INTO entitlements (user_id, plan, status, updated_at) VALUES (?, 'free', 'active', ?)").bind(id, nowIso()).run();
   const inviteCode = String(body.invite ?? request.headers.get('x-strive-invite') ?? '').trim().toUpperCase();
   if (inviteCode) await acceptInvite(env, inviteCode, id, name);
   const { token } = await createSession(env, id);
-  return json({ user: { id, email, username, name, isGuest: false }, recoveryCode }, 201, { 'set-cookie': cookieHeader(request, token, SESSION_DAYS * 86400) });
+  return json({ user: { id, email, username, name, isGuest: false, isOwner: role === 'owner' }, recoveryCode }, 201, { 'set-cookie': cookieHeader(request, token, SESSION_DAYS * 86400) });
 }
 async function acceptInvite(env, code, newUserId, newName) {
   const inv = await env.DB.prepare('SELECT user_id FROM invite_links WHERE code = ?').bind(code).first();
@@ -497,8 +603,9 @@ async function login(request, env) {
   // Always do a hash to keep timing similar whether the account exists or not.
   const hash = await hashPassword(password, row?.pass_salt ?? 'no-such-salt');
   if (!row || hash !== row.pass_hash) return fail(401, 'Wrong email or password.');
+  if (ownerEmailMatch(env, row.email) && row.role !== 'owner') await env.DB.prepare("UPDATE users SET role = 'owner' WHERE id = ?").bind(row.id).run();
   const { token } = await createSession(env, row.id);
-  return json({ user: { id: row.id, email: row.email, username: row.username, name: row.name, isGuest: false } }, 200, { 'set-cookie': cookieHeader(request, token, SESSION_DAYS * 86400) });
+  return json({ user: { id: row.id, email: row.email, username: row.username, name: row.name, isGuest: false, isOwner: isOwnerAccount(env, row) } }, 200, { 'set-cookie': cookieHeader(request, token, SESSION_DAYS * 86400) });
 }
 async function recover(request, env) {
   const ip = clientIp(request);
@@ -524,8 +631,8 @@ async function logout(request, env) {
   return json({ ok: true }, 200, { 'set-cookie': cookieHeader(request, '', 0) });
 }
 async function authMe(env, user) {
-  const entitlement = await ensureEntitlement(env, user.id);
-  return json({ user, entitlement, pricing: await pricing(env) });
+  const entitlement = await ensureEntitlement(env, user);
+  return json({ user, entitlement, pricing: await pricing(env), access: publicAccess(await getConfig(env)) });
 }
 
 async function bootstrap(request, env, user) {
@@ -549,6 +656,7 @@ async function bootstrap(request, env, user) {
     env.DB.prepare('SELECT id, data FROM programs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5').bind(uid).all(),
   ]);
   const invite = await ensureInvite(env, uid);
+  const cfg = await getConfig(env);
   const friends = friendRows.results ?? [];
   // Only show activity from friends who allow activity sharing.
   const friendIds = new Set(friends.map((f) => f.id));
@@ -573,7 +681,7 @@ async function bootstrap(request, env, user) {
     activity: activityRows.map((a) => ({ id: a.id, userId: a.user_id, username: a.username, name: a.name, type: a.type, text: a.text, createdAt: a.created_at })),
     challenges: challengeList,
     notifications: (notifications.results ?? []).map((n) => ({ id: n.id, type: n.type, title: n.title, body: n.body, readAt: n.read_at, createdAt: n.created_at })),
-    entitlement, pricing: price, invite,
+    entitlement: { ...entitlement, isOwner: !!user.isOwner }, pricing: price, access: publicAccess(cfg), invite,
     friendSharing: Object.fromEntries([...shareMap.entries()]),
   });
 }
@@ -1005,7 +1113,7 @@ async function deleteAccount(request, env, user) {
   if (body?.confirm !== 'DELETE') return fail(400, 'Send confirm: "DELETE" to delete your account.');
   await env.DB.prepare('DELETE FROM exercise_sets WHERE user_id = ?').bind(user.id).run();
   await env.DB.prepare('DELETE FROM session_exercises WHERE session_id IN (SELECT id FROM workout_sessions WHERE user_id = ?)').bind(user.id).run();
-  const tables = ['workout_sessions', 'programs', 'profiles', 'settings', 'body_weight_logs', 'body_measurements', 'progress_photos', 'nutrition_logs', 'recovery_logs', 'personal_records', 'social_activity', 'challenge_participants', 'notifications', 'entitlements', 'sessions', 'invite_links'];
+  const tables = ['workout_sessions', 'programs', 'profiles', 'settings', 'body_weight_logs', 'body_measurements', 'progress_photos', 'nutrition_logs', 'recovery_logs', 'personal_records', 'social_activity', 'challenge_participants', 'notifications', 'entitlements', 'sessions', 'invite_links', 'usage_events', 'ai_usage', 'feedback'];
   for (const t of tables) {
     await env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(user.id).run();
   }
@@ -1057,13 +1165,234 @@ async function importLegacy(request, env, user) {
 }
 
 // ---------------------------------------------------------------------------
+// Owner dashboard, feedback, promotional access and usage logging
+// ---------------------------------------------------------------------------
+function isUniqueErr(err) { return /UNIQUE constraint/i.test(err instanceof Error ? err.message : String(err)); }
+async function adminConfig(env, cfg) {
+  const price = await pricing(env);
+  return {
+    accessMode: cfg.modeRaw, effectiveMode: cfg.effectiveMode, monetizationEnabled: cfg.monetizationEnabled,
+    adsEnabled: cfg.adsEnabled, trialDays: cfg.trialDays, featureTiers: cfg.featureTiers, announcement: cfg.announcement,
+    simulation: cfg.simulation, pricing: { monthlyInr: price.monthlyInr, yearlyInr: price.yearlyInr, trialDays: cfg.trialDays, currency: price.currency },
+    features: FEATURE_DEFS,
+  };
+}
+async function adminOverview(request, env, user) {
+  const cfg = await getConfig(env);
+  const since7 = new Date(Date.now() - 7 * 86400000).toISOString();
+  const since30 = new Date(Date.now() - 30 * 86400000).toISOString();
+  const q = async (sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results ?? [];
+  const one = async (sql, ...args) => (await env.DB.prepare(sql).bind(...args).first()) ?? {};
+  const [users, totals, workoutTotals, active, returning, proRows, usage, ai, feedbackTotals, feedbackRows, promos] = await Promise.all([
+    q("SELECT id, username, name, email, role, is_guest, created_at FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 100"),
+    one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN is_guest = 1 THEN 1 ELSE 0 END), 0) AS guests, COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS new30 FROM users WHERE deleted_at IS NULL", since30),
+    one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN started_at >= ? THEN 1 ELSE 0 END), 0) AS last7 FROM workout_sessions WHERE status != 'abandoned' AND finished_at IS NOT NULL", since7),
+    one("SELECT COUNT(DISTINCT CASE WHEN started_at >= ? THEN user_id END) AS active7, COUNT(DISTINCT CASE WHEN started_at >= ? THEN user_id END) AS active30 FROM workout_sessions", since7, since30),
+    one("SELECT COUNT(*) AS cohort, COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM workout_sessions ws WHERE ws.user_id = users.id AND ws.started_at >= ?) THEN 1 ELSE 0 END), 0) AS returned FROM users WHERE deleted_at IS NULL AND created_at < ?", since30, since30),
+    one("SELECT COALESCE(SUM(CASE WHEN plan = 'pro' AND status = 'active' AND (current_period_end IS NULL OR current_period_end > ?) THEN 1 ELSE 0 END), 0) AS pro FROM entitlements", nowIso()),
+    q("SELECT feature, COUNT(*) AS uses, COUNT(DISTINCT user_id) AS users FROM usage_events WHERE created_at >= ? GROUP BY feature ORDER BY uses DESC", since30),
+    one("SELECT COUNT(*) AS requests, COALESCE(SUM(cost_inr), 0) AS costInr FROM ai_usage WHERE created_at >= ?", since30),
+    one("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END), 0) AS open FROM feedback"),
+    q("SELECT f.id, f.user_id, f.name, f.contact, f.category, f.message, f.status, f.created_at, u.username FROM feedback f LEFT JOIN users u ON u.id = f.user_id ORDER BY f.created_at DESC LIMIT 50"),
+    q('SELECT id, code, plan, days, max_uses, uses, active, created_at FROM promo_codes ORDER BY created_at DESC LIMIT 50'),
+  ]);
+  const total = Number(totals.total ?? 0); const active7 = Number(active.active7 ?? 0); const active30 = Number(active.active30 ?? 0);
+  const cohort = Number(returning.cohort ?? 0); const returned = Number(returning.returned ?? 0);
+  const workouts = Number(workoutTotals.total ?? 0);
+  return json({
+    admin: true,
+    config: await adminConfig(env, cfg),
+    stats: {
+      usersTotal: total, guests: Number(totals.guests ?? 0), registered: total - Number(totals.guests ?? 0), newUsers30d: Number(totals.new30 ?? 0),
+      activeUsers7d: active7, activeUsers30d: active30, workoutsTotal: workouts, workouts7d: Number(workoutTotals.last7 ?? 0),
+      workoutsPerActiveUser7d: active7 > 0 ? Math.round((Number(workoutTotals.last7 ?? 0) / active7) * 10) / 10 : 0,
+      returningPct: cohort > 0 ? Math.round((returned / cohort) * 100) : null,
+      proSubscribers: Number(proRows.pro ?? 0), mode: cfg.effectiveMode,
+    },
+    usage: usage.map((u) => ({ feature: u.feature, uses: Number(u.uses ?? 0), users: Number(u.users ?? 0) })),
+    ai: { requests: Number(ai.requests ?? 0), costInr: Math.round(Number(ai.costInr ?? 0) * 100) / 100, note: 'AI cost is recorded per assistant request. No paid AI provider is connected yet, so the measured cost is zero.' },
+    feedback: { total: Number(feedbackTotals.total ?? 0), open: Number(feedbackTotals.open ?? 0), recent: feedbackRows },
+    promos: promos.map((p) => ({ id: p.id, code: p.code, plan: p.plan, days: p.days, maxUses: p.max_uses, uses: p.uses, active: !!p.active, createdAt: p.created_at })),
+    users: users.map((u) => ({ id: u.id, username: u.username, name: u.name, email: u.email, role: u.role, isGuest: !!u.is_guest, createdAt: u.created_at })),
+  });
+}
+async function setConfigValue(env, key, value) {
+  await env.DB.prepare('INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, String(value)).run();
+}
+async function adminUpdateConfig(request, env, user) {
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object') return fail(400, 'Invalid configuration.');
+  const cur = await getConfig(env);
+  if (body.accessMode !== undefined && !['open', 'freemium', 'testing'].includes(body.accessMode)) return fail(400, 'Access mode must be open, freemium or testing.');
+  if (body.featureTiers !== undefined && (typeof body.featureTiers !== 'object' || Array.isArray(body.featureTiers) || body.featureTiers === null)) return fail(400, 'Feature tiers must be an object.');
+  const mode = body.accessMode ?? cur.modeRaw;
+  const monetization = body.monetizationEnabled !== undefined ? !!body.monetizationEnabled : cur.monetizationEnabled;
+  if (mode === 'freemium' && !monetization) return fail(400, 'Turn on monetization before switching to Freemium mode. Paid restrictions need explicit owner approval.', { code: 'monetization_required' });
+  if (body.priceMonthlyInr !== undefined) { const n = Number(body.priceMonthlyInr); if (!Number.isFinite(n) || n < 1 || n > 100000) return fail(400, 'Monthly price must be between 1 and 100000 INR.'); await setConfigValue(env, 'price_monthly_inr', Math.round(n)); }
+  if (body.priceYearlyInr !== undefined) { const n = Number(body.priceYearlyInr); if (!Number.isFinite(n) || n < 1 || n > 1000000) return fail(400, 'Yearly price must be between 1 and 1000000 INR.'); await setConfigValue(env, 'price_yearly_inr', Math.round(n)); }
+  if (body.trialDays !== undefined) { const n = Number(body.trialDays); if (!Number.isFinite(n) || n < 0 || n > 365) return fail(400, 'Trial days must be between 0 and 365.'); await setConfigValue(env, 'trial_days', Math.round(n)); }
+  if (body.announcement !== undefined) await setConfigValue(env, 'announcement', String(body.announcement ?? '').slice(0, 500));
+  if (body.adsEnabled !== undefined) await setConfigValue(env, 'ads_enabled', body.adsEnabled ? '1' : '0');
+  await setConfigValue(env, 'monetization_enabled', monetization ? '1' : '0');
+  await setConfigValue(env, 'access_mode', mode);
+  if (body.featureTiers) {
+    const next = { ...cur.featureTiers };
+    const valid = new Set(FEATURE_DEFS.map((f) => f.key));
+    for (const [key, tier] of Object.entries(body.featureTiers)) {
+      if (!valid.has(key)) continue;
+      if (tier === 'free' || tier === 'pro') next[key] = tier;
+    }
+    await setConfigValue(env, 'feature_tiers', JSON.stringify(next));
+  }
+  const cfg = await getConfig(env);
+  if (cfg.modeRaw !== 'testing' && Object.keys(cfg.simulation).length > 0) await setConfigValue(env, 'testing_simulation', '{}');
+  if (cfg.effectiveMode !== cur.effectiveMode) {
+    if (cfg.effectiveMode === 'freemium') {
+      await notifyAllUsers(env, 'billing', 'STRIVE Pro plans are coming', cfg.announcement || 'All Pro features were free during launch. Later, some Pro tools will need a STRIVE Pro plan. Your account, workouts, routines, progress records and Gym Bro connections stay safe.');
+    } else if (cfg.effectiveMode === 'open') {
+      await notifyAllUsers(env, 'billing', 'All Pro features are free', 'Open Access is active. Every STRIVE Pro feature is free for everyone, with no payment details needed.');
+    }
+  }
+  await logUsage(env, user.id, 'admin_config');
+  return json({ config: await adminConfig(env, cfg), access: publicAccess(cfg) });
+}
+async function adminSimulate(request, env, user) {
+  const body = await request.json().catch(() => null);
+  const cfg = await getConfig(env);
+  if (cfg.modeRaw !== 'testing') return fail(409, 'Switch access mode to Testing to simulate Free and Pro accounts.', { code: 'testing_mode_required' });
+  const targetId = body?.userId ? String(body.userId) : user.id;
+  const target = targetId === user.id ? { id: user.id } : await env.DB.prepare('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL').bind(targetId).first();
+  if (!target) return fail(404, 'User not found.');
+  const sim = { ...cfg.simulation };
+  if (body?.plan === 'off' || body?.plan === null || body?.plan === undefined) delete sim[targetId];
+  else if (body.plan === 'free' || body.plan === 'pro') sim[targetId] = body.plan;
+  else return fail(400, 'Simulation plan must be free, pro or off.');
+  await setConfigValue(env, 'testing_simulation', JSON.stringify(sim));
+  const entitlement = targetId === user.id ? await ensureEntitlement(env, user) : undefined;
+  return json({ ok: true, simulation: sim, entitlement });
+}
+async function createPromo(input, env) {
+  let code = String(input.code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!code) code = `STRIVE${randomHex(3).toUpperCase()}`;
+  if (code.length < 4 || code.length > 20) return { error: 'Promo code must be 4 to 20 letters or numbers.' };
+  const days = Math.max(1, Math.min(3650, Math.round(Number(input.days) || 30)));
+  const maxUses = Math.max(1, Math.min(100000, Math.round(Number(input.maxUses) || 100)));
+  const id = uid('promo');
+  try {
+    await env.DB.prepare('INSERT INTO promo_codes (id, code, plan, days, max_uses, uses, active, created_at) VALUES (?, ?, ?, ?, ?, 0, 1, ?)').bind(id, code, 'pro', days, maxUses, nowIso()).run();
+  } catch (err) {
+    if (isUniqueErr(err)) return { error: 'That promo code already exists.' };
+    throw err;
+  }
+  return { promo: { id, code, plan: 'pro', days, maxUses, uses: 0, active: true, createdAt: nowIso() } };
+}
+async function adminCreatePromo(request, env, user) {
+  const body = await request.json().catch(() => ({}));
+  const result = await createPromo(body ?? {}, env);
+  if (result.error) return fail(/exists/.test(result.error) ? 409 : 400, result.error);
+  await logUsage(env, user.id, 'admin_promo');
+  return json(result, 201);
+}
+async function adminUpdatePromo(request, env, user, id) {
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.active !== 'boolean') return fail(400, 'Send active: true or false.');
+  const row = await env.DB.prepare('SELECT id FROM promo_codes WHERE id = ?').bind(id).first();
+  if (!row) return fail(404, 'Promo code not found.');
+  await env.DB.prepare('UPDATE promo_codes SET active = ? WHERE id = ?').bind(body.active ? 1 : 0, id).run();
+  const p = await env.DB.prepare('SELECT * FROM promo_codes WHERE id = ?').bind(id).first();
+  return json({ promo: { id: p.id, code: p.code, plan: p.plan, days: p.days, maxUses: p.max_uses, uses: p.uses, active: !!p.active, createdAt: p.created_at } });
+}
+async function adminGrantPromo(request, env, user) {
+  const body = await request.json().catch(() => null);
+  const identifier = String(body?.identifier ?? '').trim().toLowerCase().replace(/^@/, '');
+  if (!identifier) return fail(400, 'Enter the email or username of the account.');
+  const target = await env.DB.prepare('SELECT id, username, name FROM users WHERE deleted_at IS NULL AND (lower(email) = ? OR username = ?)').bind(identifier, identifier).first();
+  if (!target) return fail(404, 'No account matches that email or username.');
+  const days = Math.max(1, Math.min(3650, Math.round(Number(body?.days) || 30)));
+  const until = new Date(Date.now() + days * 86400000).toISOString();
+  await env.DB.prepare("INSERT INTO entitlements (user_id, plan, source, status, current_period_end, updated_at) VALUES (?, 'pro', 'promo', 'active', ?, ?) ON CONFLICT(user_id) DO UPDATE SET plan = 'pro', source = 'promo', status = 'active', current_period_end = excluded.current_period_end, updated_at = excluded.updated_at").bind(target.id, until, nowIso()).run();
+  await notify(env, target.id, 'billing', 'Promotional STRIVE Pro access', `The STRIVE owner gave you Pro access for ${days} days.`);
+  await logUsage(env, user.id, 'admin_promo_grant');
+  return json({ ok: true, username: target.username, until });
+}
+async function redeemPromo(request, env, user) {
+  if (!(await rateLimit(env, `redeem:${user.id}`, 10, 10 * 60 * 1000))) return fail(429, 'Too many attempts. Wait a few minutes and try again.');
+  const body = await request.json().catch(() => null);
+  const code = String(body?.code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!code) return fail(400, 'Enter a promo code.');
+  const row = await env.DB.prepare('SELECT * FROM promo_codes WHERE code = ?').bind(code).first();
+  if (!row || !row.active) return fail(404, 'This promo code is not valid.');
+  if (Number(row.uses) >= Number(row.max_uses)) return fail(409, 'This promo code has reached its limit.');
+  const until = new Date(Date.now() + Number(row.days) * 86400000).toISOString();
+  await env.DB.prepare('UPDATE promo_codes SET uses = uses + 1 WHERE id = ?').bind(row.id).run();
+  await env.DB.prepare("INSERT INTO entitlements (user_id, plan, source, status, current_period_end, updated_at) VALUES (?, 'pro', ?, 'active', ?, ?) ON CONFLICT(user_id) DO UPDATE SET plan = 'pro', source = excluded.source, status = 'active', current_period_end = excluded.current_period_end, updated_at = excluded.updated_at").bind(user.id, `promo:${code}`, until, nowIso()).run();
+  await notify(env, user.id, 'billing', 'Promo applied', `Your STRIVE Pro access is active for ${row.days} days.`);
+  return json({ ok: true, until, entitlement: await ensureEntitlement(env, user) });
+}
+async function restoreSubscription(request, env, user) {
+  const ent = await ensureEntitlement(env, user);
+  const raw = await env.DB.prepare('SELECT * FROM entitlements WHERE user_id = ?').bind(user.id).first();
+  const verified = !!raw && raw.plan === 'pro' && raw.status === 'active' && (!raw.current_period_end || new Date(raw.current_period_end).getTime() > Date.now());
+  return json({ entitlement: ent, restored: verified, note: ent.mode === 'open' ? 'All Pro features are free during launch, so there is nothing to restore.' : verified ? 'Your active Pro entitlement was found on the server.' : 'No active paid subscription was found on the server.' });
+}
+async function submitFeedback(request, env, user) {
+  if (!(await rateLimit(env, `feedback:${user.id}`, 30, 60 * 60 * 1000))) return fail(429, 'Too many messages. Try again later.');
+  const body = await request.json().catch(() => null);
+  const categories = ['general', 'bug', 'feature', 'billing', 'privacy', 'other'];
+  const category = categories.includes(body?.category) ? body.category : 'general';
+  const message = String(body?.message ?? '').trim();
+  if (message.length < 5 || message.length > 2000) return fail(400, 'Write a message between 5 and 2000 characters.');
+  const contact = String(body?.contact ?? '').trim().slice(0, 120) || null;
+  const id = uid('fb');
+  await env.DB.prepare('INSERT INTO feedback (id, user_id, name, contact, category, message, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, user.id, user.name ?? null, contact, category, message, 'new', nowIso()).run();
+  return json({ ok: true, id }, 201);
+}
+async function submitContact(request, env) {
+  const ip = clientIp(request);
+  if (!(await rateLimit(env, `contact:${ip}`, 10, 60 * 60 * 1000))) return fail(429, 'Too many messages. Try again later.');
+  const body = await request.json().catch(() => null);
+  const name = String(body?.name ?? '').trim().slice(0, 80);
+  const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 120);
+  const message = String(body?.message ?? '').trim();
+  if (!name) return fail(400, 'Enter your name.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(400, 'Enter a valid email address.');
+  if (message.length < 5 || message.length > 2000) return fail(400, 'Write a message between 5 and 2000 characters.');
+  await env.DB.prepare('INSERT INTO feedback (id, user_id, name, contact, category, message, status, created_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)').bind(uid('fb'), name, email, 'contact', message, 'new', nowIso()).run();
+  return json({ ok: true }, 201);
+}
+async function adminFeedback(request, env, user) {
+  const rows = (await env.DB.prepare('SELECT f.id, f.user_id, f.name, f.contact, f.category, f.message, f.status, f.created_at, u.username FROM feedback f LEFT JOIN users u ON u.id = f.user_id ORDER BY f.created_at DESC LIMIT 200').all()).results ?? [];
+  return json({ feedback: rows });
+}
+async function adminSetFeedback(request, env, user, id) {
+  const body = await request.json().catch(() => null);
+  if (!body || !['new', 'reviewed', 'closed'].includes(body.status)) return fail(400, 'Status must be new, reviewed or closed.');
+  const row = await env.DB.prepare('SELECT id FROM feedback WHERE id = ?').bind(id).first();
+  if (!row) return fail(404, 'Feedback not found.');
+  await env.DB.prepare('UPDATE feedback SET status = ? WHERE id = ?').bind(body.status, id).run();
+  return json({ ok: true });
+}
+async function trackUsage(request, env, user) {
+  if (!(await rateLimit(env, `usage:${user.id}`, 300, 10 * 60 * 1000))) return fail(429, 'Too many usage events.');
+  const body = await request.json().catch(() => null);
+  const feature = String(body?.feature ?? '');
+  if (!/^[a-z0-9_]{2,60}$/.test(feature)) return fail(400, 'Invalid feature name.');
+  await logUsage(env, user.id, feature);
+  if (feature === 'ai_assistant') {
+    const cost = Math.max(0, Math.min(10000, Number(body?.costInr) || 0));
+    await env.DB.prepare('INSERT INTO ai_usage (id, user_id, feature, requests, cost_inr, created_at) VALUES (?, ?, ?, 1, ?, ?)').bind(uid('aiu'), user.id, feature, cost, nowIso()).run();
+  }
+  return json({ ok: true });
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 const routes = [];
 function route(method, pattern, handler, opts = {}) {
   const keys = [];
   const re = new RegExp(`^${pattern.replace(/:[a-zA-Z]+/g, (m) => { keys.push(m.slice(1)); return '([^/]+)'; })}$`);
-  routes.push({ method, re, keys, handler, auth: opts.auth !== false, pro: !!opts.pro });
+  routes.push({ method, re, keys, handler, auth: opts.auth !== false, feature: opts.feature ?? null, owner: !!opts.owner });
 }
 
 route('GET', '/api/health', async (request, env) => {
@@ -1082,6 +1411,10 @@ route('PUT', '/api/settings', async (request, env, user) => {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') return fail(400, 'Invalid settings.');
   const cur = await getSettings(env, user.id);
+  const notifications = { ...cur.notifications };
+  for (const key of NOTIFICATION_PREFS) {
+    if (body.notifications && typeof body.notifications === 'object' && body.notifications[key] !== undefined) notifications[key] = !!body.notifications[key];
+  }
   const next = {
     theme: body.theme === 'light' ? 'light' : body.theme === 'dark' ? 'dark' : cur.theme,
     privacy: {
@@ -1090,6 +1423,7 @@ route('PUT', '/api/settings', async (request, env, user) => {
       shareWeight: false,
       sharePhotos: false,
     },
+    notifications,
   };
   await env.DB.prepare('INSERT INTO settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data').bind(user.id, JSON.stringify(next)).run();
   return json({ settings: next });
@@ -1138,10 +1472,16 @@ route('POST', '/api/notifications/read', async (request, env, user) => {
   else await env.DB.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').bind(nowIso(), user.id).run();
   return json({ ok: true });
 });
-route('GET', '/api/subscription', async (request, env, user) => json({ entitlement: await ensureEntitlement(env, user.id), pricing: await pricing(env) }));
+route('GET', '/api/access', async (request, env) => json({ access: publicAccess(await getConfig(env)), pricing: await pricing(env) }), { auth: false });
+route('GET', '/api/subscription', async (request, env, user) => json({ entitlement: await ensureEntitlement(env, user), pricing: await pricing(env) }));
+route('POST', '/api/subscription/restore', restoreSubscription);
 route('POST', '/api/subscription/checkout', async (request, env, user) => {
   const body = await request.json().catch(() => null);
   const plan = body?.plan === 'yearly' ? 'yearly' : 'monthly';
+  const cfg = await getConfig(env);
+  if (cfg.effectiveMode !== 'freemium') {
+    return fail(409, 'All STRIVE Pro features are free during launch. No purchase is needed.', { code: 'no_payment_needed', mode: cfg.effectiveMode });
+  }
   const price = await pricing(env);
   // No payment provider is connected. Never mark an account as Pro without a verified payment.
   return json({
@@ -1152,10 +1492,23 @@ route('POST', '/api/subscription/checkout', async (request, env, user) => {
   }, 503);
 });
 route('GET', '/api/entitlement/check', async (request, env, user) => {
-  const e = await ensureEntitlement(env, user.id);
-  return json({ plan: e.plan, pro: e.plan === 'pro' && e.active });
+  const e = await ensureEntitlement(env, user);
+  return json({ plan: e.plan, pro: e.plan === 'pro' && e.active, mode: e.mode, features: e.features, simulated: e.simulated });
 });
-route('POST', '/api/nutrition/meal-plan', async (request, env, user) => { return mealPlanHandler(request, env, user); }, { pro: true });
+route('POST', '/api/nutrition/meal-plan', async (request, env, user) => { return mealPlanHandler(request, env, user); }, { feature: 'meal_planner' });
+route('POST', '/api/feedback', submitFeedback);
+route('POST', '/api/contact', submitContact, { auth: false });
+route('POST', '/api/usage', trackUsage);
+route('POST', '/api/promo/redeem', redeemPromo);
+// Owner-only administrative dashboard. OWNER_EMAIL / OWNER_EMAILS (Worker secret) marks the owner account.
+route('GET', '/api/admin/overview', adminOverview, { owner: true });
+route('PUT', '/api/admin/config', adminUpdateConfig, { owner: true });
+route('POST', '/api/admin/simulate', adminSimulate, { owner: true });
+route('GET', '/api/admin/feedback', adminFeedback, { owner: true });
+route('PUT', '/api/admin/feedback/:id', (request, env, user, params) => adminSetFeedback(request, env, user, params.id), { owner: true });
+route('POST', '/api/admin/promo', adminCreatePromo, { owner: true });
+route('PUT', '/api/admin/promo/:id', (request, env, user, params) => adminUpdatePromo(request, env, user, params.id), { owner: true });
+route('POST', '/api/admin/promo/grant', adminGrantPromo, { owner: true });
 route('GET', '/api/me/export', (request, env, user) => exportData(env, user));
 route('DELETE', '/api/me', deleteAccount);
 route('POST', '/api/import/legacy', importLegacy);
@@ -1163,7 +1516,9 @@ route('POST', '/api/import/legacy', importLegacy);
 async function mealPlanHandler(request, env, user) {
   const body = await request.json().catch(() => ({}));
   const profile = await getProfile(env, user.id);
-  return json(await buildMealPlan(env, profile, body));
+  const plan = await buildMealPlan(env, profile, body);
+  await logUsage(env, user.id, 'meal_planner');
+  return json(plan);
 }
 
 export async function handleApi(request, env) {
@@ -1189,9 +1544,10 @@ export async function handleApi(request, env) {
         user = await currentUser(request, env);
         if (!user) return fail(401, 'Sign in to continue.', { code: 'unauthenticated' });
       }
-      if (r.pro) {
-        const e = await ensureEntitlement(env, user.id);
-        if (!(e.plan === 'pro' && e.active)) return fail(403, 'This feature needs STRIVE Pro.', { code: 'pro_required' });
+      if (r.owner && !user.isOwner) return fail(403, 'Owner access only.', { code: 'owner_only' });
+      if (r.feature) {
+        const e = await ensureEntitlement(env, user);
+        if (!e.features?.[r.feature] && !(e.plan === 'pro' && e.active)) return fail(403, 'This feature needs STRIVE Pro.', { code: 'pro_required', feature: r.feature });
       }
       const res = await r.handler(request, env, user, params, request, url);
       return res ?? fail(404, 'Not found.');

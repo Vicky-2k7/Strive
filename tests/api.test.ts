@@ -54,7 +54,7 @@ describe('auth and sessions', () => {
     expect((await a.client.get('/api/auth/me')).status).toBe(401);
     // Wrong password fails, correct password works.
     expect((await a.client.post('/api/auth/login', { email: a.user.email, password: 'wrong-password' })).status).toBe(401);
-    expect((await a.client.post('/api/auth/login', { email: a.user.email, password: 'password-1-long' })).status).toBe(200);
+    expect((await a.client.post('/api/auth/login', { email: a.user.email, password: a.password })).status).toBe(200);
     // Recovery code resets the password and returns a new code.
     const fresh = makeClient(env);
     const badCode = await fresh.post('/api/auth/recover', { email: a.user.email, recoveryCode: 'AAAAAA-BBBBBB-CCCCCC', newPassword: 'new-password-123' });
@@ -63,7 +63,7 @@ describe('auth and sessions', () => {
     expect(rec.status).toBe(200);
     expect(rec.data.recoveryCode).not.toBe(a.recoveryCode);
     // Old password no longer works, new one does, and the old recovery code is dead.
-    expect((await makeClient(env).post('/api/auth/login', { email: a.user.email, password: 'password-1-long' })).status).toBe(401);
+    expect((await makeClient(env).post('/api/auth/login', { email: a.user.email, password: a.password })).status).toBe(401);
     expect((await makeClient(env).post('/api/auth/login', { email: a.user.email, password: 'new-password-123' })).status).toBe(200);
     expect([400, 401]).toContain((await makeClient(env).post('/api/auth/recover', { email: a.user.email, recoveryCode: a.recoveryCode, newPassword: 'third-password-1' })).status);
   });
@@ -76,7 +76,10 @@ describe('auth and sessions', () => {
     expect(res.data.user.isGuest).toBe(true);
     const boot = await c.get('/api/bootstrap');
     expect(boot.status).toBe(200);
-    expect(boot.data.entitlement.plan).toBe('free');
+    // Open Access Mode is the launch default: every Pro feature is free for guests too.
+    expect(boot.data.entitlement.plan).toBe('pro');
+    expect(boot.data.entitlement.mode).toBe('open');
+    expect(boot.data.entitlement.source).toBe('open_access');
   });
 
   test('cross-origin state-changing requests are blocked', async () => {
@@ -336,10 +339,17 @@ describe('challenges', () => {
   });
 });
 
+async function setMode(env: any, mode: 'open' | 'freemium' | 'testing', monetization = false) {
+  await env.DB.prepare("UPDATE app_config SET value = ? WHERE key = 'access_mode'").bind(mode).run();
+  await env.DB.prepare("UPDATE app_config SET value = ? WHERE key = 'monetization_enabled'").bind(monetization ? '1' : '0').run();
+}
+
 describe('freemium gating and honest payments', () => {
-  test('free users get pro_required for the meal planner; Pro entitlement opens it', async () => {
+  test('in Freemium mode free users get pro_required for the meal planner; verified Pro opens it', async () => {
     const env = makeTestEnv();
     const a = await registerUser(env);
+    // Paid restrictions only apply when the owner turns on Freemium mode and monetization.
+    await setMode(env, 'freemium', true);
     await a.client.put('/api/profile', { name: 'Veg Athlete', age: 22, gender: 'male', heightCm: 175, weightKg: 70, primaryGoal: 'muscle-gain', dietPreference: 'veg', nutritionBudgetInr: 2500 });
     const denied = await a.client.post('/api/nutrition/meal-plan', { budgetInr: 2500, diet: 'veg', days: 30 });
     expect(denied.status).toBe(403);
@@ -373,9 +383,18 @@ describe('freemium gating and honest payments', () => {
     }
   });
 
-  test('checkout never fakes a payment: it returns 503 payment_unavailable with the price', async () => {
+  test('in Open Access Mode checkout says no purchase is needed; in Freemium mode it never fakes a payment', async () => {
+    // Launch default: Open Access Mode, no purchase needed and no fake payment.
+    const openEnv = makeTestEnv();
+    const openUser = await registerUser(openEnv);
+    const openRes = await openUser.client.post('/api/subscription/checkout', { plan: 'monthly' });
+    expect(openRes.status).toBe(409);
+    expect(openRes.data.code).toBe('no_payment_needed');
+    expect((await openUser.client.get('/api/bootstrap')).data.entitlement.plan).toBe('pro');
+
     const env = makeTestEnv();
     const a = await registerUser(env);
+    await setMode(env, 'freemium', true);
     const res = await a.client.post('/api/subscription/checkout', { plan: 'monthly' });
     expect(res.status).toBe(503);
     expect(res.data.code).toBe('payment_unavailable');
@@ -387,16 +406,14 @@ describe('freemium gating and honest payments', () => {
     // Entitlement stays free after a failed checkout.
     const boot = await a.client.get('/api/bootstrap');
     expect(boot.data.entitlement.plan).toBe('free');
+    expect(boot.data.entitlement.mode).toBe('freemium');
     // Pricing is configurable by environment variables.
     const customEnv = makeTestEnv();
     customEnv.PRO_MONTHLY_INR = '199'; customEnv.PRO_YEARLY_INR = '1499';
     const b = await registerUser(customEnv);
-    boot: {
-      const sub = await b.client.get('/api/subscription');
-      expect(sub.data.pricing.monthlyInr).toBe(199);
-      expect(sub.data.pricing.yearlyInr).toBe(1499);
-      break boot;
-    }
+    const sub = await b.client.get('/api/subscription');
+    expect(sub.data.pricing.monthlyInr).toBe(199);
+    expect(sub.data.pricing.yearlyInr).toBe(1499);
     expect(PRO_FEATURES.length).toBe(5);
   });
 });
@@ -423,7 +440,7 @@ describe('data export, account deletion and legacy import', () => {
     expect((await a.client.del('/api/me', { confirm: 'no' })).status).toBe(400);
     expect((await a.client.del('/api/me', { confirm: 'DELETE' })).status).toBe(200);
     expect((await a.client.get('/api/auth/me')).status).toBe(401);
-    expect((await makeClient(env).post('/api/auth/login', { email: a.user.email, password: 'password-4-long' })).status).toBe(401);
+    expect((await makeClient(env).post('/api/auth/login', { email: a.user.email, password: a.password })).status).toBe(401);
     const rows = await env.DB.prepare('SELECT COUNT(*) AS n FROM workout_sessions WHERE user_id = ?').bind(a.id).first();
     expect(rows.n).toBe(0);
   });

@@ -4,7 +4,7 @@ import { Badge, BarChart, Btn, Card, Empty, Icon, PageHeader, SectionTitle, Stat
 import { EXERCISE_BY_ID } from '../data/metadata';
 import { buildStrength, startOfWeek, addDays, dayKey, parseDay, weekConsistency, muscleStats, HEAT_COLORS } from '../lib/analytics';
 import { formatWeight } from '../lib/fitness';
-import { isPro, useApp } from '../lib/store';
+import { hasFeature, useApp } from '../lib/store';
 
 export default function StrengthScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -91,7 +91,7 @@ export default function StrengthScreen({ go }: { go: Go }) {
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-steel">Estimated 1-rep max uses the Epley formula (weight × (1 + reps ÷ 30)) and is an estimate, not a tested maximum. Skip single-rep max attempts. {!isPro() && 'Detailed progression analysis and plateau detection are part of STRIVE Pro; the free view shows basic charts.'}</p>
+            <p className="mt-2 text-[10px] leading-relaxed text-steel">Estimated 1-rep max uses the Epley formula (weight × (1 + reps ÷ 30)) and is an estimate, not a tested maximum. Skip single-rep max attempts. {!hasFeature('strength_analytics') && 'Detailed progression analysis and plateau detection are part of STRIVE Pro; the free view shows basic charts.'}</p>
           </Card>
 
           <div className="grid gap-4 lg:grid-cols-2">

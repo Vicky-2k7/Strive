@@ -5,7 +5,7 @@ import { EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATI
 import { generateProgram } from '../lib/fitness';
 import { DIET_PREFERENCES, COOKING_OPTIONS, RESTRICTIONS } from '../lib/nutrition';
 import { WEEKDAY_NAMES } from '../lib/analytics';
-import { ApiError, savePlan, saveProfile, toast, useApp, isPro } from '../lib/store';
+import { ApiError, savePlan, saveProfile, toast, useApp, hasFeature } from '../lib/store';
 import type { Go } from '../App';
 
 const DEFAULT_PROFILE: Profile = {
@@ -140,7 +140,7 @@ export default function OnboardingScreen({ go }: { go: Go }) {
             <Review label="Equipment" value={p.equipment.join(', ') || 'Body weight only'} />
             <Review label="Limitations" value={p.limitations.length ? p.limitations.join(', ') : 'None reported'} />
             <Review label="Nutrition" value={`${DIET_PREFERENCES.find((d) => d.id === p.dietPreference)?.label} · ₹${p.nutritionBudgetInr ?? '—'}/month`} />
-            <Notice tone="warn">STRIVE cannot confirm that an unreported limitation does not exist. Stop any exercise that causes sharp pain and get advice from a health professional. {!isPro() && 'Advanced muscle intelligence, adaptive coaching and meal planning are part of STRIVE Pro.'}</Notice>
+            <Notice tone="warn">STRIVE cannot confirm that an unreported limitation does not exist. Stop any exercise that causes sharp pain and get advice from a health professional. {!hasFeature('adaptive_coach') && 'Advanced muscle intelligence, adaptive coaching and meal planning are part of STRIVE Pro.'}</Notice>
           </div>
         )}
 

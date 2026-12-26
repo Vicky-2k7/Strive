@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Go } from '../App';
 import { Badge, Btn, Card, Empty, Notice, PageHeader, SectionTitle } from '../components/ui';
 import { applyCoachAction, coachRecommendations, type CoachItem } from '../lib/coach';
-import { isPro, savePlan, toast, useApp } from '../lib/store';
+import { hasFeature, savePlan, toast, useApp } from '../lib/store';
 
 const SEV_LABEL: Record<CoachItem['severity'], string> = { safety: 'Safety', warn: 'Attention', info: 'Tip', good: 'On track' };
 const SEV_STYLE: Record<CoachItem['severity'], string> = {
@@ -14,7 +14,7 @@ export default function CoachScreen({ go }: { go: Go }) {
   const now = useMemo(() => new Date(), []);
   const items = useMemo(() => coachRecommendations({ profile: s.profile, program: s.program, sessions: s.sessions, recovery: s.recovery, weights: s.weights, now }), [s.profile, s.program, s.sessions, s.recovery, s.weights, now]);
   const [busy, setBusy] = useState<string | null>(null);
-  const pro = isPro();
+  const pro = hasFeature('adaptive_coach');
 
   const apply = async (item: CoachItem, idx: number) => {
     if (!s.program) return;
