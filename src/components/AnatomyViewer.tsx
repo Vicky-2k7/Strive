@@ -159,6 +159,8 @@ export default function AnatomyViewer({
   const mountRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<Runtime | null>(null);
   const onSelectRef = useRef(onSelect);
+  const selectionRef = useRef({ selected, selectedGroups, selectedPartKey });
+  const focusCameraRef = useRef<{ position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -170,6 +172,7 @@ export default function AnatomyViewer({
   } | null>(null);
 
   useEffect(() => { onSelectRef.current = onSelect; }, [onSelect]);
+  useEffect(() => { selectionRef.current = { selected, selectedGroups, selectedPartKey }; }, [selected, selectedGroups, selectedPartKey]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -370,7 +373,17 @@ export default function AnatomyViewer({
           ray.setFromCamera(point, camera);
           const hits = ray.intersectObjects(meshes.filter((mesh) => mesh.visible && metadata(mesh).type === 'muscle'), false);
           const hit = hits[0] ? metadata(hits[0].object as THREE.Mesh) : null;
-          if (hit) onSelectRef.current(hit.mappedMuscleIds[0] ?? null, hit.structureKey || null, hit.partKey ?? null);
+          if (hit) {
+            const id = hit.mappedMuscleIds[0] ?? null;
+            const group = hit.structureKey || null;
+            const part = hit.partKey ?? null;
+            const cur = selectionRef.current;
+            const samePart = !!cur.selectedPartKey && part === cur.selectedPartKey;
+            const sameMuscle = !!cur.selected && !!id && hit.mappedMuscleIds.includes(cur.selected);
+            const sameGroup = !cur.selectedPartKey && !cur.selected && !!group && cur.selectedGroups.includes(group);
+            if (samePart || sameMuscle || sameGroup) onSelectRef.current(null, null, null);
+            else onSelectRef.current(id, group, part);
+          }
         };
         renderer.domElement.addEventListener('pointerdown', onDown);
         renderer.domElement.addEventListener('pointerup', onUp);
@@ -449,6 +462,7 @@ export default function AnatomyViewer({
 
     return () => {
       cancelled = true;
+      focusCameraRef.current = null;
       active?.dispose?.();
       runtimeRef.current = null;
       apiRef.current = null;
@@ -516,7 +530,18 @@ export default function AnatomyViewer({
 
   useEffect(() => {
     const runtime = runtimeRef.current;
-    if (!runtime || (!selected && selectedGroups.length === 0 && !selectedPartKey)) return;
+    if (!runtime) return;
+    const hasSelection = !!(selected || selectedGroups.length > 0 || selectedPartKey);
+    if (!hasSelection) {
+      const saved = focusCameraRef.current;
+      if (saved) {
+        runtime.controls.target.copy(saved.target);
+        runtime.camera.position.copy(saved.position);
+        runtime.controls.update();
+        focusCameraRef.current = null;
+      }
+      return;
+    }
     const selectedSet = new Set(selectedGroups);
     const focused = runtime.meshes.filter((mesh) => {
       const info = metadata(mesh);
@@ -526,6 +551,9 @@ export default function AnatomyViewer({
       const bounds = new THREE.Box3();
       focused.forEach((mesh) => bounds.expandByObject(mesh));
       if (bounds.isEmpty()) return;
+      if (!focusCameraRef.current) {
+        focusCameraRef.current = { position: runtime.camera.position.clone(), target: runtime.controls.target.clone() };
+      }
       const center = bounds.getCenter(new THREE.Vector3());
       const currentDirection = runtime.camera.position.clone().sub(runtime.controls.target).normalize();
       const distance = Math.max(1.1, runtime.camera.position.distanceTo(runtime.controls.target) * 0.78);

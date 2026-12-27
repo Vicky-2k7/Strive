@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Btn, Field, Notice, inputCls } from '../components/ui';
-import { ApiError, guestLogin, loginAccount, recoverPassword, registerAccount } from '../lib/store';
+import { ApiError, continueAfterRegister, guestLogin, loginAccount, recoverPassword, registerAccount } from '../lib/store';
 
 type Tab = 'login' | 'register' | 'recover';
 
@@ -30,8 +30,8 @@ export default function AuthScreen() {
           <p className="font-display text-3xl font-extrabold uppercase tracking-wide">Save your recovery code</p>
           <p className="mt-2 text-sm text-silver">STRIVE does not send password reset emails. This one-time code is the only way to reset your password. Store it safely; it will not be shown again.</p>
           <div className="mt-4 rounded-xl border border-lime/40 bg-lime/10 p-3 text-center font-mono text-lg font-bold tracking-wider text-lime" data-testid="recovery-code">{recovery}</div>
-          <p className="mt-3 text-xs text-steel">Your account is ready. On the next screen, finish onboarding or tap Skip to use the default profile.</p>
-          <Btn className="mt-4 w-full" onClick={() => setRecovery(null)}>I saved my code — continue</Btn>
+          <p className="mt-3 text-xs text-steel">{tab === 'login' ? 'Your password is changed. Sign in with your new password.' : 'Your account is ready. On the next screen, finish onboarding or tap Skip to use the default profile.'}</p>
+          <Btn className="mt-4 w-full" onClick={() => { setRecovery(null); if (tab === 'register') void continueAfterRegister().catch(() => { window.location.reload(); }); }}>I saved my code — continue</Btn>
         </div>
       </div>
     );

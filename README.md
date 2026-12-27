@@ -26,9 +26,13 @@ Checks (Bun runs TypeScript tests directly; set `FREEBUFF_BUN` if Bun is not on 
 npm run build
 npm run validate
 npm test
-node scripts/e2e-smoke.mjs http://127.0.0.1:5173        # 36 browser checks (needs dev servers)
+node scripts/e2e-smoke.mjs http://127.0.0.1:5173        # 39 browser checks (needs dev servers)
 OWNER_EMAIL=owner@strive.test npm run dev               # then: node scripts/e2e-admin.mjs
-node scripts/e2e-anatomy.mjs http://127.0.0.1:5173
+node scripts/e2e-anatomy.mjs http://127.0.0.1:5173      # 9 checks: anatomy toggle, re-click deselect, camera restore
+node scripts/e2e-gymbro.mjs http://127.0.0.1:5173       # 23 checks: two accounts; deletes both test accounts
+node scripts/e2e-full.mjs http://127.0.0.1:5173         # 36 checks: full app walk from login; deletes the test account
+# Every e2e script also accepts a live URL, for example:
+# E2E_OWNER_EMAIL=you@example.com E2E_OWNER_PASSWORD='...' node scripts/e2e-admin.mjs https://strive-q281ak.freebuff.site
 ```
 
 ## What is implemented
@@ -83,9 +87,10 @@ These items need accounts or hardware that are not in this workspace. Details an
 4. **Google/Apple sign-in** — not built (no OAuth credentials). Email + guest + recovery code work.
 5. **Email delivery** — password reset uses a one-time recovery code shown at registration; no email sender connected.
 6. **Anatomy/exercise accuracy** — models are open study meshes, not expert-reviewed; no medical claims. Female breast tissue is an anatomical-display mesh, not a tissue simulation.
-7. **Owner access in production** — set the `OWNER_EMAILS` Worker secret (Sites → Secrets) to the owner account email; otherwise nobody has owner dashboard access. Without payment/ad provider secrets, leave Freemium mode off (Open Access is the default).
+7. **Owner access in production** — the `OWNER_EMAILS` Worker secret is set on the live site. The owner account was registered and verified live on 2026-12-27: the Owner Admin menu opens the dashboard and the 8-check owner browser test passes on production. To use a different email, change the secret in Sites → Secrets. Without payment/ad provider secrets, leave Freemium mode off (Open Access is the default).
 8. **Catalogue** — 149 exercises are present; the older 271 list was not in the workspace.
-9. **QR/WhatsApp sharing** and **server-side Free limits for buddies/routines** are not built.
+
+QR/WhatsApp sharing and server-side Free limits for Gym Bros and routines are built and tested.
 
 ## Project structure
 
@@ -105,8 +110,8 @@ src/lib/*                   analytics, coach, nutrition, academy, fitness, detai
 src/components/AnatomyViewer.tsx   3D anatomy viewer (three.js, GLB study models)
 src/data/*                  149 exercises, 55 muscle records, motions/patterns, metadata
 public/assets/anatomy/*     Licensed GLB models and attribution
-scripts/*                   dev servers, validation, e2e smoke/admin/anatomy, seed/manifest tools
-tests/*                     Bun unit and API integration tests (59+ tests)
+scripts/*                   dev servers, validation, e2e smoke/admin/anatomy/gymbro/full, seed/manifest tools
+tests/*                     Bun unit and API integration tests (61 tests)
 docs/API.md                 Endpoint reference and entitlement contract
 docs/DEPLOYMENT.md          Build, secrets, deploy, verification and external blockers
 docs/COMPLETION-AUDIT.md    Full brief audit with status and external blockers

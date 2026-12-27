@@ -70,6 +70,12 @@ npm test
 node scripts/e2e-smoke.mjs http://127.0.0.1:5173
 OWNER_EMAIL=owner@strive.test npm run dev   # then: node scripts/e2e-admin.mjs
 node scripts/e2e-anatomy.mjs http://127.0.0.1:5173
+node scripts/e2e-gymbro.mjs http://127.0.0.1:5173     # two accounts, deletes both
+node scripts/e2e-full.mjs http://127.0.0.1:5173       # full app walk, deletes the account
+# Live checks use a URL argument; the owner script reads its account from env vars:
+# E2E_OWNER_EMAIL=you@example.com E2E_OWNER_PASSWORD='...' E2E_OWNER_NAME='Your Name' E2E_OWNER_USERNAME=your_username node scripts/e2e-admin.mjs https://strive-q281ak.freebuff.site
+# node scripts/e2e-anatomy.mjs https://strive-q281ak.freebuff.site
+# node scripts/e2e-gymbro.mjs https://strive-q281ak.freebuff.site
 ```
 
 ## Payment provider and mobile release — not configured

@@ -32,7 +32,7 @@ export default function OnboardingScreen({ go }: { go: Go }) {
   const finish = async (skip: boolean) => {
     setBusy(true); setError(null);
     try {
-      const base: Profile = skip ? { ...DEFAULT_PROFILE, name: s.user?.name ?? '', onboarded: true } : { ...p, name: p.name.trim() || s.user?.name || s.user?.username || 'Athlete' };
+      const base: Profile = skip ? { ...DEFAULT_PROFILE, name: s.user?.name ?? '', onboarded: true } : { ...p, name: p.name.trim() || s.user?.name || s.user?.username || 'Athlete', onboarded: true };
       if (skip) {
         // Default profile: 6 days, muscle gain, no limitations; workload is scaled to the user's experience.
         base.daysPerWeek = 6; base.primaryGoal = 'muscle-gain'; base.limitations = []; base.preferredDays = [0, 1, 2, 3, 4, 5];

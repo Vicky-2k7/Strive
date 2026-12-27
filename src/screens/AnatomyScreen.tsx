@@ -83,7 +83,10 @@ export default function AnatomyScreen({ go }: { go: Go }) {
   }, [muscle, strength]);
 
   const selectMuscle = (id: string | null, groupKey: string | null = null, partKey: string | null = null) => {
-    setSelected(id); setSelectedGroupKey(groupKey); setSelectedPartKey(partKey);
+    const same = id !== null && selected === id && selectedGroupKey === groupKey && selectedPartKey === partKey;
+    setSelected(same ? null : id);
+    setSelectedGroupKey(same ? null : groupKey);
+    setSelectedPartKey(same ? null : partKey);
   };
   const switchGender = (g: 'male' | 'female') => {
     setGender(g); setSelected(null); setSelectedGroupKey(null); setSelectedPartKey(null);
@@ -157,7 +160,7 @@ export default function AnatomyScreen({ go }: { go: Go }) {
           {results.length > 0 && (
             <div className="mt-2 space-y-1">
               {results.map((m) => (
-                <button key={m.id} className="flex w-full items-center justify-between rounded-lg bg-carbon px-2.5 py-1.5 text-left" onClick={() => { setSelected(m.id); setSelectedGroupKey(null); setSelectedPartKey(null); setSearch(''); }}>
+                <button key={m.id} className="flex w-full items-center justify-between rounded-lg bg-carbon px-2.5 py-1.5 text-left" onClick={() => { selectMuscle(m.id); setSearch(''); }}>
                   <span className="text-xs font-semibold">{m.common}</span><span className="text-[10px] text-steel">{REGION_LABELS[m.region]}</span>
                 </button>
               ))}

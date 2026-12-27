@@ -176,9 +176,11 @@ export async function flushQueue(): Promise<boolean> {
 // Auth actions
 // ---------------------------------------------------------------------------
 export async function registerAccount(input: { email: string; password: string; name: string; username: string; invite?: string }): Promise<{ recoveryCode: string }> {
-  const res = await api<{ recoveryCode: string }>('/api/auth/register', 'POST', input);
+  // Do not load the app yet: the recovery code screen must be shown first.
+  return api<{ recoveryCode: string }>('/api/auth/register', 'POST', input);
+}
+export async function continueAfterRegister() {
   await refreshBootstrap();
-  return res;
 }
 export async function loginAccount(email: string, password: string) {
   await api('/api/auth/login', 'POST', { email, password });
