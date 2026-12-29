@@ -1,10 +1,11 @@
 // STRIVE adaptive coach: deterministic, explainable rules over the user's data.
-import type { Profile, Program, ProgramDay, ProgramExercise, RecoveryLog, SessionDoc } from '../types';
+import type { NutritionLog, NutritionTargets, Profile, Program, ProgramDay, ProgramExercise, RecoveryLog, SessionDoc } from '../types';
 import { EXERCISE_BY_ID, EXERCISES, SAFE_ALTERNATIVES, expandMuscle, LIMITATION_MUSCLES } from '../data/metadata';
 import {
   addDays, buildStrength, dayKey, muscleStats, parseDay, plannedDatesBetween, todayPlan, weekPlan, weightTrend, dayKey as dk,
 } from './analytics';
 import { hasEquipment, isFlagged as flaggedEx } from './fitness';
+import { DIET_PREFERENCES, dailyHistory, dayTotals, effectiveTargets, totalsForLogs } from './nutrition';
 
 export type CoachActionKind = 'swap-days' | 'trim-plan' | 'replace-exercise' | 'add-exercise' | 'change-reps' | 'reduce-sets' | 'swap-exercise';
 
@@ -27,6 +28,8 @@ export interface CoachInput {
   sessions: SessionDoc[];
   recovery?: RecoveryLog[];
   weights?: import('../types').BodyWeightLog[];
+  nutrition?: NutritionLog[];
+  nutritionTargets?: NutritionTargets | null;
   now?: Date;
 }
 
@@ -247,6 +250,44 @@ export function coachRecommendations(input: CoachInput): CoachItem[] {
   const pct = planned28.length >= 6 ? Math.round((done28.length / planned28.length) * 100) : null;
   if (pct !== null && pct < 50) {
     items.push({ id: 'low-consistency', severity: 'info', title: `Consistency is ${pct}% over the last 4 weeks`, detail: `You completed ${done28.length} sessions against ${planned28.length} planned. If ${profile.daysPerWeek} days is hard to keep, reduce to ${Math.max(2, profile.daysPerWeek - 1)} days in Settings and update your profile to rebuild the plan. Fewer sessions that you finish beat more sessions that you skip.`, actions: [] });
+  }
+
+  // 10. Nutrition: protein below target over recent logged days, matched to the user's diet and budget.
+  const foodLogs = input.nutrition ?? [];
+  if (foodLogs.length > 0) {
+    const targets = effectiveTargets(profile, input.nutritionTargets ?? null);
+    const hist = dailyHistory(foodLogs, todayKey, 7).filter((h) => h.logged);
+    const proteinTarget = targets.proteinG;
+    if (proteinTarget && hist.length >= 2) {
+      const avgProtein = Math.round((hist.reduce((t, h) => t + h.proteinG, 0) / hist.length) * 10) / 10;
+      if (avgProtein < proteinTarget * 0.85) {
+        const diet = profile.dietPreference ?? 'veg';
+        const suggestions: Record<string, string> = {
+          vegan: 'tofu, tempeh, soya chunks, dal, chickpeas or a plant protein shake',
+          veg: 'paneer, curd, dal, rajma, chana, milk or soya chunks',
+          eggetarian: 'boiled eggs, curd, paneer, dal or milk',
+          nonveg: 'eggs, chicken, fish, curd, paneer or dal',
+        };
+        const dietLabel = DIET_PREFERENCES.find((d) => d.id === diet)?.label ?? diet;
+        const budget = profile.nutritionBudgetInr ? ` Your monthly food budget is ₹${profile.nutritionBudgetInr}; cheap options such as dal, soya chunks, eggs and curd give the most protein per rupee.` : '';
+        items.push({
+          id: 'protein-low', severity: 'info', title: `Protein is below target on ${hist.length} logged day(s)`,
+          detail: `Your average logged protein is ${avgProtein} g per day against an estimated target of ${proteinTarget} g. With your ${dietLabel} preference, add a protein-rich portion to one or two meals: ${suggestions[diet] ?? suggestions.veg}.${budget} Totals use only the days you logged, so log full days for a better average.`,
+          actions: [],
+        });
+      }
+    }
+    const anyCalories = totalsForLogs(foodLogs.filter((l) => l.date >= dayKey(addDays(now, -6)))).calories;
+    if (targets.calories && hist.length >= 2 && anyCalories > 0) {
+      const avgCal = Math.round(hist.reduce((t, h) => t + h.calories, 0) / hist.length);
+      if ((profile.primaryGoal === 'muscle-gain' || profile.primaryGoal === 'lean-bulk') && avgCal < targets.calories * 0.8) {
+        items.push({ id: 'calories-low', severity: 'info', title: 'Calories look low for a muscle-gain goal', detail: `Your average logged intake is ${avgCal} kcal against an estimated target of ${targets.calories} kcal. Add a calorie-dense snack such as banana with peanut butter, milk, or an extra roti portion. Check that you log full days before you change your target.`, actions: [] });
+      }
+      const loggedToday = dayTotals(foodLogs, todayKey).count;
+      if (loggedToday === 0 && hist.length >= 3) {
+        items.push({ id: 'food-not-logged-today', severity: 'info', title: 'No food logged today yet', detail: 'Log your meals in the Diet Diary to keep your weekly nutrition average accurate. Search the food database or use a manual calorie entry for food you cannot find.' , actions: [] });
+      }
+    }
   }
 
   if (items.length === 0) {

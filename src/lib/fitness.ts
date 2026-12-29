@@ -199,111 +199,286 @@ function restFor(p: Profile, ex: Exercise): number {
   if (p.primaryGoal === 'strength') return ex.category === 'compound' ? 150 : 90;
   return ex.category === 'compound' ? 90 : 60;
 }
-
 // ---------------------------------------------------------------------------
-// Program generator
+// Program generator: movement-pattern based, goal and equipment aware
 // ---------------------------------------------------------------------------
-const SPLITS: Record<string, { name: string; days: { name: string; focus: string; muscles: string[]; compounds: number; total: number }[] }> = {
-  fullbody: {
-    name: 'Full-body',
-    days: [],
-  },
-  upper_lower: {
-    name: 'Upper / Lower',
-    days: [],
-  },
-  ppl: { name: 'Push / Pull / Legs', days: [] },
+const SPLITS: Record<string, { name: string }> = {
+  fullbody: { name: 'Full-body' },
+  upper_lower: { name: 'Upper / Lower' },
+  ppl: { name: 'Push / Pull / Legs' },
 };
 
-function fullBodyDay(name: string, variant: number, p: Profile): ProgramDay {
-  const all = ['quadriceps', 'gluteus_maximus', 'pectoralis_major', 'latissimus_dorsi', 'deltoid_lateral', 'rectus_abdominis'];
-  const rotated = [...all.slice(variant % all.length), ...all.slice(0, variant % all.length)];
-  const exercises = [
-    ...pickExercises(['quadriceps', 'gluteus_maximus'], p, 1, { compoundFirst: true }),
-    ...pickExercises(['pectoralis_major'], p, 1, { compoundFirst: true }),
-    ...pickExercises(['latissimus_dorsi', 'rhomboid_major'], p, 1, { compoundFirst: true }),
-    ...pickExercises([rotated[4]], p, 1, { compoundFirst: true }),
-    ...pickExercises(['rectus_abdominis', 'external_oblique', 'transversus_abdominis'], p, 1),
-  ];
-  const limit = p.experience === 'never' ? 4 : p.sessionMinutes < 40 ? 4 : 6;
-  return { id: `fb-${variant}`, name, focus: 'Full body', exercises: dedupe(exercises).slice(0, limit) };
+function maxLift(p: Profile): { diff: number; count: number; flagged: Set<string> } {
+  const diff = p.experience === 'never' || p.experience === 'under6m' ? 1 : p.experience === '6to12m' ? 2 : 3;
+  const mins = p.sessionMinutes || 45;
+  const count = mins < 35 ? 5 : mins < 50 ? 6 : 7;
+  return { diff, count, flagged: flaggedMuscles(p.limitations) };
+}
+function setsForGoal(p: Profile, ex: Exercise): number {
+  const beginner = p.experience === 'never' || p.experience === 'under6m';
+  let sets = ex.category === 'compound' ? (beginner ? 2 : p.experience === '2to5y' || p.experience === '5plus' ? 4 : 3) : (beginner ? 2 : 3);
+  if ((p.sessionMinutes || 45) < 40) sets = Math.max(2, sets - 1);
+  if (p.primaryGoal === 'endurance') sets = Math.max(2, sets - 0);
+  if (p.primaryGoal === 'fat-loss' || p.primaryGoal === 'weight-loss') sets = Math.min(sets, p.experience === 'never' ? 2 : 3);
+  return sets;
+}
+function repsForGoal(p: Profile, ex: Exercise): string {
+  const g = p.primaryGoal;
+  if (ex.category === 'isolation') {
+    if (g === 'strength') return '8–10';
+    if (g === 'endurance' || g === 'fat-loss' || g === 'weight-loss') return '12–15';
+    return p.experience === 'never' ? '10–15' : '10–15';
+  }
+  if (g === 'strength') return p.experience === 'never' ? '6–8' : '5–8';
+  if (g === 'endurance') return '12–15';
+  if (g === 'muscle-gain' || g === 'lean-bulk' || g === 'recomposition') return p.experience === 'never' ? '8–10' : '8–12';
+  if (g === 'fat-loss' || g === 'weight-loss') return '10–12';
+  return '8–12';
+}
+function restForGoal(p: Profile, ex: Exercise): number {
+  const g = p.primaryGoal;
+  if (g === 'strength') return ex.category === 'compound' ? 150 : 90;
+  if (g === 'endurance' || g === 'fat-loss' || g === 'weight-loss') return ex.category === 'compound' ? 75 : 45;
+  return ex.category === 'compound' ? 90 : 60;
+}
+interface PickSpec { patterns: string[]; label: string }
+interface PickCtx { usedWeek: Set<string>; flagged: Set<string>; diff: number; variant: number; preferred: string[] }
+
+function pickPattern(spec: PickSpec, p: Profile, ctx: PickCtx, dayUsed: Set<string>): ProgramExercise | null {
+  const candidates = EXERCISES.filter((ex) => {
+    if (ex.category === 'cardio' || ex.category === 'mobility') return false;
+    if (!spec.patterns.includes(ex.pattern)) return false;
+    if (!hasEquipment(ex, p.equipment.length ? p.equipment : ['bodyweight'])) return false;
+    if (ex.difficulty > ctx.diff) return false;
+    if (ex.primary.some((m) => expandMuscle(m).some((x) => ctx.flagged.has(x)))) return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+  const beginner = p.experience === 'never' || p.experience === 'under6m';
+  // Deterministic ranking: preferred exercises, then unused this week, then beginner-friendly,
+  // then rotation so repeated sessions use different variations.
+  const scored = candidates.map((ex) => {
+    const prefIdx = ctx.preferred.indexOf(ex.id);
+    const week = ctx.usedWeek.has(ex.id) ? 1 : 0;
+    const day = dayUsed.has(ex.id) ? 1 : 0;
+    const diffScore = beginner ? ex.difficulty : Math.abs(ex.difficulty - 2);
+    const rot = ((candidates.indexOf(ex) + ctx.variant) % candidates.length) / Math.max(1, candidates.length);
+    return { ex, score: (prefIdx >= 0 ? -100 + prefIdx : 0) + day * 50 + week * 10 + diffScore * 2 + rot };
+  }).sort((a, b) => a.score - b.score || a.ex.id.localeCompare(b.ex.id));
+  const chosen = scored[0].ex;
+  return {
+    exerciseId: chosen.id, sets: setsForGoal(p, chosen), reps: repsForGoal(p, chosen), restSec: restForGoal(p, chosen),
+    flagged: isFlagged(chosen, p.limitations) ? true : undefined,
+  };
 }
 
-function dedupe(list: ProgramExercise[]): ProgramExercise[] {
-  const seen = new Set<string>();
-  return list.filter((x) => (seen.has(x.exerciseId) ? false : (seen.add(x.exerciseId), true)));
+function buildDay(id: string, name: string, focus: string, specs: PickSpec[], targetMuscles: string[], p: Profile, ctx: PickCtx): ProgramDay {
+  const limit = maxLift(p).count;
+  const dayUsed = new Set<string>();
+  const exercises: ProgramExercise[] = [];
+  for (const spec of specs) {
+    if (exercises.length >= limit) break;
+    const pick = pickPattern(spec, p, ctx, dayUsed);
+    if (!pick) continue;
+    dayUsed.add(pick.exerciseId); exercises.push(pick);
+  }
+  // Fallback when equipment is limited: fill from any exercise for the day's target muscles.
+  if (exercises.length < 3) {
+    const fallback = pickExercises(targetMuscles, p, 8, { allowFlagged: false });
+    for (const f of fallback) {
+      if (exercises.length >= Math.min(3, limit)) break;
+      if (!dayUsed.has(f.exerciseId)) { dayUsed.add(f.exerciseId); exercises.push(f); }
+    }
+  }
+  for (const pe of exercises) ctx.usedWeek.add(pe.exerciseId);
+  return { id, name, focus, exercises };
+}
+
+/** Validate a generated or edited program: coverage, duplicates, redundant patterns. */
+export function validateProgram(program: Program): { valid: boolean; warnings: string[] } {
+  const warnings: string[] = [];
+  const allPrimary = new Set<string>();
+  for (const day of program.days) {
+    if (day.exercises.length < 3) warnings.push(`${day.name} has fewer than 3 exercises. Add more work for a complete session.`);
+    const seen = new Set<string>();
+    const patternCount: Record<string, number> = {};
+    let compound = 0;
+    for (const pe of day.exercises) {
+      const def = EXERCISE_BY_ID[pe.exerciseId];
+      if (!def) { warnings.push(`${day.name} has an unknown exercise (${pe.exerciseId}).`); continue; }
+      if (seen.has(pe.exerciseId)) warnings.push(`${day.name} repeats ${def.name}.`);
+      seen.add(pe.exerciseId);
+      if (def.category === 'compound') compound++;
+      patternCount[def.pattern] = (patternCount[def.pattern] ?? 0) + 1;
+      for (const m of def.primary) { allPrimary.add(m); expandMuscle(m).forEach((x) => allPrimary.add(x)); }
+    }
+    if (day.exercises.length >= 4 && compound === 0) warnings.push(`${day.name} has no compound movement.`);
+    for (const [pat, n] of Object.entries(patternCount)) if (n > 2) warnings.push(`${day.name} repeats the ${pat.replace(/_/g, ' ')} pattern ${n} times. Consider a different movement.`);
+  }
+  const must: { id: string; label: string }[] = [
+    { id: 'pectoralis_major', label: 'chest' }, { id: 'latissimus_dorsi', label: 'back (lats)' },
+    { id: 'quadriceps', label: 'quadriceps' }, { id: 'hamstrings', label: 'hamstrings' },
+    { id: 'gluteus_maximus', label: 'glutes' }, { id: 'deltoid_lateral', label: 'side shoulders' },
+  ];
+  // Muscle groups such as hamstrings and quadriceps expand to several muscle ids; any one of them counts as direct work.
+  const missing = must.filter((m) => !expandMuscle(m.id).some((id) => allPrimary.has(id)));
+  if (missing.length > 0) warnings.push(`Program has no direct primary work for: ${missing.map((m) => m.label).join(', ')}.`);
+  if (program.days.length >= 4 && !allPrimary.has('rectus_abdominis')) warnings.push('No direct core work in the program.');
+  return { valid: warnings.length === 0, warnings };
+}
+
+const PPL_SESSIONS: { key: string; name: string; focus: string; targets: string[]; specs: PickSpec[] }[] = [
+  {
+    key: 'push', name: 'Push', focus: 'Chest, shoulders, triceps',
+    targets: ['pectoralis_major', 'deltoid_anterior', 'deltoid_lateral', 'triceps_brachii'],
+    specs: [
+      { patterns: ['press_flat', 'pushup'], label: 'horizontal press' },
+      { patterns: ['press_incline'], label: 'incline press' },
+      { patterns: ['press_oh', 'press_machine'], label: 'overhead press' },
+      { patterns: ['lateral_raise'], label: 'lateral raise' },
+      { patterns: ['pushdown', 'overhead_triceps', 'skullcrusher', 'kickback_triceps', 'dip'], label: 'triceps' },
+      { patterns: ['fly', 'cable_fly', 'pushup'], label: 'chest isolation' },
+      { patterns: ['crunch', 'plank', 'dead_bug'], label: 'core' },
+    ],
+  },
+  {
+    key: 'pull', name: 'Pull', focus: 'Back, rear shoulders, biceps, forearms',
+    targets: ['latissimus_dorsi', 'rhomboid_major', 'trapezius', 'deltoid_posterior', 'biceps_brachii', 'forearm_flexors'],
+    specs: [
+      { patterns: ['pullup', 'pulldown'], label: 'vertical pull' },
+      { patterns: ['row_barbell', 'row_db', 'row_cable'], label: 'horizontal row' },
+      { patterns: ['face_pull', 'reverse_fly'], label: 'rear delt' },
+      { patterns: ['shrug', 'straight_arm_pulldown', 'pullover'], label: 'upper back' },
+      { patterns: ['curl', 'hammer_curl', 'preacher_curl'], label: 'biceps' },
+      { patterns: ['wrist_curl', 'reverse_wrist_curl', 'hammer_curl', 'hang'], label: 'forearms' },
+      { patterns: ['crunch', 'dead_bug', 'plank'], label: 'core' },
+    ],
+  },
+  {
+    key: 'legs', name: 'Legs & core', focus: 'Quads, hamstrings, glutes, calves, core',
+    targets: ['quadriceps', 'gluteus_maximus', 'biceps_femoris', 'gastrocnemius_medial', 'rectus_abdominis'],
+    specs: [
+      { patterns: ['squat_barbell', 'squat_goblet', 'leg_press', 'bulgarian', 'lunge'], label: 'knee-dominant' },
+      { patterns: ['rdl', 'deadlift', 'good_morning'], label: 'hip-dominant' },
+      { patterns: ['leg_curl_seated', 'leg_curl_lying', 'standing_leg_curl', 'nordic'], label: 'hamstrings' },
+      { patterns: ['hip_thrust', 'glute_bridge', 'kickback', 'abduction'], label: 'glutes' },
+      { patterns: ['calf_raise_standing', 'calf_raise_seated'], label: 'calves' },
+      { patterns: ['plank', 'crunch', 'leg_raise_hanging', 'dead_bug', 'side_plank'], label: 'core' },
+      { patterns: ['lunge', 'bulgarian', 'leg_extension'], label: 'quad accessory' },
+    ],
+  },
+];
+
+function fullBodyDay(name: string, variant: number, p: Profile, ctx: PickCtx): ProgramDay {
+  const beginner = p.experience === 'never' || p.experience === 'under6m';
+  const specs: PickSpec[] = [
+    { patterns: ['squat_barbell', 'squat_goblet', 'leg_press', 'lunge'], label: 'squat' },
+    { patterns: ['rdl', 'hip_thrust', 'glute_bridge', 'deadlift'], label: 'hinge' },
+    { patterns: ['press_flat', 'pushup', 'press_incline'], label: 'press' },
+    { patterns: ['row_barbell', 'row_db', 'row_cable'], label: 'row' },
+    { patterns: ['pulldown', 'pullup'], label: 'vertical pull' },
+    { patterns: ['lateral_raise', 'press_oh', 'press_machine'], label: 'shoulders' },
+    { patterns: ['curl', 'hammer_curl'], label: 'biceps' },
+    { patterns: ['pushdown', 'overhead_triceps'], label: 'triceps' },
+    { patterns: ['plank', 'crunch', 'dead_bug'], label: 'core' },
+  ];
+  // Beginners and short sessions get the core movement patterns only; the rotation still varies the picks.
+  const chosenSpecs = beginner || (p.sessionMinutes || 45) < 45 ? specs.slice(0, 5) : specs.slice(0, 7);
+  const day = buildDay(`fb-${variant}`, name, 'Full body', chosenSpecs, ['quadriceps', 'gluteus_maximus', 'pectoralis_major', 'latissimus_dorsi', 'deltoid_lateral', 'rectus_abdominis'], p, ctx);
+  if (beginner && p.daysPerWeek >= 5) day.name = `${name} (lighter)`;
+  return day;
+}
+
+function upperLowerDay(i: number, p: Profile, ctx: PickCtx): ProgramDay {
+  const isUpper = i % 2 === 0;
+  const v = Math.floor(i / 2) % 2;
+  const upper: PickSpec[][] = [
+    [
+      { patterns: ['press_flat', 'pushup'], label: 'horizontal press' },
+      { patterns: ['row_barbell', 'row_db', 'row_cable'], label: 'row' },
+      { patterns: ['press_oh', 'press_machine'], label: 'overhead press' },
+      { patterns: ['pulldown', 'pullup'], label: 'vertical pull' },
+      { patterns: ['lateral_raise'], label: 'lateral raise' },
+      { patterns: ['curl', 'hammer_curl'], label: 'biceps' },
+      { patterns: ['pushdown', 'overhead_triceps'], label: 'triceps' },
+    ],
+    [
+      { patterns: ['press_incline'], label: 'incline press' },
+      { patterns: ['pulldown', 'pullup'], label: 'vertical pull' },
+      { patterns: ['row_db', 'row_cable', 'row_barbell'], label: 'row' },
+      { patterns: ['reverse_fly', 'face_pull'], label: 'rear delt' },
+      { patterns: ['lateral_raise', 'press_oh'], label: 'shoulders' },
+      { patterns: ['hammer_curl', 'preacher_curl', 'curl'], label: 'biceps' },
+      { patterns: ['overhead_triceps', 'skullcrusher', 'pushdown'], label: 'triceps' },
+    ],
+  ];
+  const lower: PickSpec[][] = [
+    [
+      { patterns: ['squat_barbell', 'squat_goblet', 'leg_press'], label: 'squat' },
+      { patterns: ['rdl', 'deadlift', 'good_morning'], label: 'hinge' },
+      { patterns: ['lunge', 'bulgarian', 'step_up'], label: 'single leg' },
+      { patterns: ['leg_curl_seated', 'leg_curl_lying', 'nordic'], label: 'hamstrings' },
+      { patterns: ['calf_raise_standing', 'calf_raise_seated'], label: 'calves' },
+      { patterns: ['plank', 'crunch', 'dead_bug'], label: 'core' },
+    ],
+    [
+      { patterns: ['hip_thrust', 'glute_bridge', 'kickback'], label: 'glutes' },
+      { patterns: ['leg_curl_seated', 'leg_curl_lying'], label: 'hamstrings' },
+      { patterns: ['leg_press', 'squat_goblet', 'bulgarian', 'lunge'], label: 'quads' },
+      { patterns: ['abduction', 'lunge'], label: 'glute accessory' },
+      { patterns: ['calf_raise_standing', 'calf_raise_seated'], label: 'calves' },
+      { patterns: ['side_plank', 'leg_raise_hanging', 'crunch', 'dead_bug'], label: 'core' },
+    ],
+  ];
+  const beginner = p.experience === 'never' || p.experience === 'under6m';
+  if (isUpper) {
+    const specs = upper[v];
+    return buildDay(`ul-${i}`, `Upper ${String.fromCharCode(65 + v)}`, 'Chest, back, shoulders, arms', beginner ? specs.slice(0, 5) : specs, ['pectoralis_major', 'latissimus_dorsi', 'deltoid_lateral', 'biceps_brachii', 'triceps_brachii'], p, ctx);
+  }
+  const specs = lower[v];
+  return buildDay(`ul-${i}`, `Lower ${String.fromCharCode(65 + v)}`, 'Quads, hamstrings, glutes, core', beginner ? specs.slice(0, 5) : specs, ['quadriceps', 'gluteus_maximus', 'biceps_femoris', 'rectus_abdominis', 'gastrocnemius_medial'], p, ctx);
 }
 
 export function generateProgram(p: Profile): Program {
   const days = Math.max(1, Math.min(7, p.daysPerWeek));
   const beginner = p.experience === 'never' || p.experience === 'under6m';
-  const available = p.equipment.length > 0 ? p.equipment : ['bodyweight' as Equipment];
   const daysList: ProgramDay[] = [];
-
-  // Choose split
   let split: 'fullbody' | 'upper_lower' | 'ppl' = 'fullbody';
-  if (days >= 5 && !beginner) split = 'ppl';
+  if (days >= 5 && !beginner && days !== 7) split = 'ppl';
   else if (days >= 4) split = 'upper_lower';
   else if (days === 3 && !beginner && p.sessionMinutes < 50) split = 'upper_lower';
+  if (days === 7 && !beginner) split = 'ppl';
+
+  const baseCtx = { usedWeek: new Set<string>(), flagged: flaggedMuscles(p.limitations), diff: maxLift(p).diff, variant: 0, preferred: (p as Profile & { preferredExercises?: string[] }).preferredExercises ?? [] };
 
   if (split === 'fullbody') {
-    for (let i = 0; i < days; i++) daysList.push(fullBodyDay(beginner && days >= 5 ? `Full body ${i + 1} (lighter)` : `Full body ${String.fromCharCode(65 + i)}`, i, p));
-  } else if (split === 'upper_lower') {
-    const upperVariants: string[][] = [
-      ['pectoralis_major', 'latissimus_dorsi', 'deltoid_lateral', 'biceps_brachii', 'triceps_brachii'],
-      ['deltoid_anterior', 'rhomboid_major', 'trapezius', 'biceps_brachii', 'triceps_brachii'],
-    ];
-    const lowerVariants: string[][] = [
-      ['quadriceps', 'gluteus_maximus', 'rectus_abdominis'],
-      ['hamstrings', 'gluteus_maximus', 'hip_adductors', 'rectus_abdominis'],
-    ];
+    // For 4+ days, rotate priorities so the repeated full-body days are not identical.
     for (let i = 0; i < days; i++) {
-      const isUpper = i % 2 === 0;
-      const v = Math.floor(i / 2);
-      if (isUpper) {
-        const m = upperVariants[v % upperVariants.length];
-        const exs = dedupe([
-          ...pickExercises([m[0], m[1]], p, 2, { compoundFirst: true }),
-          ...pickExercises([m[0]], p, 1, { compoundFirst: true }),
-          ...pickExercises([m[2]], p, 1, { compoundFirst: true }),
-          ...pickExercises([m[3]], p, 1),
-          ...pickExercises([m[4]], p, 1),
-        ]).slice(0, beginner ? 4 : 6);
-        daysList.push({ id: `ul-${i}`, name: `Upper ${String.fromCharCode(65 + v)}`, focus: 'Chest, back, shoulders, arms', exercises: exs });
-      } else {
-        const m = lowerVariants[v % lowerVariants.length];
-        const exs = dedupe([
-          ...pickExercises([m[0]], p, 2, { compoundFirst: true }),
-          ...pickExercises([m[1]], p, 1, { compoundFirst: true }),
-          ...pickExercises([m[2]], p, 1),
-          ...(m[3] ? pickExercises([m[3]], p, 1) : []),
-          ...pickExercises(['rectus_abdominis'], p, 1),
-        ]).slice(0, beginner ? 4 : 5);
-        daysList.push({ id: `ul-${i}`, name: `Lower ${String.fromCharCode(65 + v)}`, focus: 'Quads, hamstrings, glutes, core', exercises: exs });
-      }
+      const ctx: PickCtx = { ...baseCtx, variant: i + (beginner && days >= 5 ? 1 : 0) };
+      daysList.push(fullBodyDay(`Full body ${String.fromCharCode(65 + i)}`, i, p, ctx));
+    }
+  } else if (split === 'upper_lower') {
+    for (let i = 0; i < days; i++) {
+      const ctx: PickCtx = { ...baseCtx, variant: Math.floor(i / 2) };
+      daysList.push(upperLowerDay(i, p, ctx));
     }
   } else {
-    const sessions = [
-      { key: 'push', name: 'Push', focus: 'Chest, shoulders, triceps', groups: [['pectoralis_major'], ['deltoid_anterior', 'deltoid_lateral'], ['triceps_brachii']] },
-      { key: 'pull', name: 'Pull', focus: 'Back, rear shoulders, biceps', groups: [['latissimus_dorsi', 'rhomboid_major'], ['trapezius', 'deltoid_posterior'], ['biceps_brachii']] },
-      { key: 'legs', name: 'Legs & core', focus: 'Quads, hamstrings, glutes, core', groups: [['quadriceps', 'gluteus_maximus'], ['hamstrings', 'gluteus_maximus'], ['rectus_abdominis']] },
-    ];
     for (let i = 0; i < days; i++) {
-      const s = sessions[i % 3];
+      const s = PPL_SESSIONS[i % 3];
       const week = Math.floor(i / 3);
-      const exs = dedupe([
-        ...pickExercises(s.groups[0], p, 2, { compoundFirst: true }),
-        ...pickExercises(s.groups[1], p, 2),
-        ...pickExercises(s.groups[2], p, 2),
-      ]).slice(0, p.sessionMinutes < 50 ? 5 : 6);
-      daysList.push({ id: `ppl-${i}`, name: `${s.name}${week > 0 ? ` ${week + 1}` : ''}`, focus: s.focus, exercises: exs });
+      const ctx: PickCtx = { ...baseCtx, variant: week + Math.floor(i / 3) };
+      // Second PPL round starts from a different movement variation and avoids repeating the same exercise when possible.
+      const rotated = week % 2 === 0 ? s.specs : [...s.specs.slice(1), s.specs[0]];
+      daysList.push(buildDay(`ppl-${i}`, `${s.name}${week > 0 ? ` ${week + 1}` : ''}`, s.focus, rotated, s.targets, p, ctx));
     }
   }
 
-  // If a session has fewer than 3 exercises (for example, very limited home equipment), fill with core or cardio-friendly bodyweight moves.
+  // Keep session size realistic for short sessions and beginners.
+  const cap = maxLift(p).count;
   for (const d of daysList) {
+    if (d.exercises.length > cap) d.exercises = d.exercises.slice(0, cap);
     if (d.exercises.length < 3) {
-      const fill = pickExercises(['rectus_abdominis', 'deltoid_anterior', 'gluteus_maximus'], p, 5, { allowFlagged: true });
+      const fill = pickExercises(['rectus_abdominis', 'deltoid_anterior', 'gluteus_maximus'], p, 6, { allowFlagged: true });
       for (const f of fill) {
         if (d.exercises.length >= 3) break;
         if (!d.exercises.some((x) => x.exerciseId === f.exerciseId)) d.exercises.push(f);
@@ -321,7 +496,7 @@ export function generateProgram(p: Profile): Program {
 
   return {
     id: `prog-${Date.now()}`,
-    name: `${days}-day ${split === 'ppl' ? 'Push / Pull / Legs' : split === 'upper_lower' ? 'Upper / Lower' : 'Full-body'} program`,
+    name: `${days}-day ${SPLITS[split].name} program`,
     split,
     goal: p.primaryGoal,
     days: daysList,
@@ -330,6 +505,7 @@ export function generateProgram(p: Profile): Program {
     restDays,
   };
 }
+
 
 // ---------------------------------------------------------------------------
 // Warm-up / cooldown

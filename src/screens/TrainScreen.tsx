@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import type { Go } from '../App';
-import type { ProgramDay, ProgramExercise } from '../types';
+import type { ProgramDay, ProgramExercise, SessionDoc } from '../types';
 import { Badge, Btn, Card, Chip, Empty, Field, Icon, Notice, PageHeader, SectionTitle, Sheet, inputCls } from '../components/ui';
-import { useApp, savePlan, deleteSession, toast, ApiError, isPro } from '../lib/store';
+import { useApp, savePlan, saveSession, deleteSession, toast, ApiError, isPro } from '../lib/store';
 import { EXERCISE_BY_ID, EXERCISES, expandMuscle, exercisesForMuscle } from '../data/metadata';
-import { generateProgram, hasEquipment } from '../lib/fitness';
+import { generateProgram, hasEquipment, validateProgram } from '../lib/fitness';
 import { WEEKDAY_NAMES, dayKey, sessionKey } from '../lib/analytics';
 import { startWorkout, startCustomWorkout } from './workoutStart';
 import { isFlagged } from '../lib/fitness';
@@ -15,7 +15,9 @@ export default function TrainScreen({ go }: { go: Go }) {
   const [addOpen, setAddOpen] = useState(false);
   const [addQuery, setAddQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editSession, setEditSession] = useState<SessionDoc | null>(null);
   const plan = s.program;
+  const planWarnings = useMemo(() => (plan ? validateProgram(plan).warnings : []), [plan]);
   const day = plan?.days.find((d) => d.id === editDay) ?? null;
   const schedule = plan?.schedule ?? [];
   const todayKey = dayKey(new Date());
@@ -97,6 +99,12 @@ export default function TrainScreen({ go }: { go: Go }) {
                 <Btn variant="subtle" onClick={() => void regenerate()} disabled={busy}>Rebuild plan</Btn>
               </div>
             </div>
+            {planWarnings.length > 0 && (
+              <div className="mt-3 space-y-1.5">
+                <Notice tone="warn"><strong>Plan check:</strong> {planWarnings.length} point(s) need your attention. {planWarnings[0]}</Notice>
+                {planWarnings.length > 1 && <details className="rounded-xl border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn"><summary className="cursor-pointer font-semibold">Show all {planWarnings.length} points</summary><ul className="mt-1.5 list-disc space-y-1 pl-4">{planWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul></details>}
+              </div>
+            )}
             <p className="mt-3 text-[11px] leading-relaxed text-steel">Worked muscles count as effective sets: primary muscle 1.0 per completed set, secondary muscle 0.5, stabiliser 0.25. Skipped exercises add nothing to any muscle.</p>
           </Card>
 
@@ -173,11 +181,16 @@ export default function TrainScreen({ go }: { go: Go }) {
                   <p className="truncate text-sm font-semibold">{h.name} <span className="text-[10px] font-normal text-steel">{new Date(h.startedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span></p>
                   <p className="text-[11px] text-steel">{sets} set(s) done{skipped ? ` · ${skipped} skipped` : ''}{h.durationMin ? ` · ${h.durationMin} min` : ''}</p>
                 </div>
-                <button aria-label={`Delete ${h.name} workout`} className="rounded-lg p-2 text-steel hover:text-error" onClick={() => { if (window.confirm('Delete this workout? Analytics will be recalculated.')) void deleteSession(h.id).then(() => toast('Workout deleted and analytics recalculated.')).catch(() => toast('Could not delete. Try again.')); }}><Icon name="trash" size={15} /></button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button aria-label={`Edit ${h.name} workout`} className="rounded-lg bg-charcoal px-2.5 py-1.5 text-[11px] font-semibold text-silver hover:text-bone" onClick={() => setEditSession(h)}>Edit</button>
+                  <button aria-label={`Delete ${h.name} workout`} className="rounded-lg p-2 text-steel hover:text-error" onClick={() => { if (window.confirm('Delete this workout? Analytics will be recalculated.')) void deleteSession(h.id).then(() => toast('Workout deleted and analytics recalculated.')).catch(() => toast('Could not delete. Try again.')); }}><Icon name="trash" size={15} /></button>
+                </div>
               </div>
             );
           })}</div>}
       </Card>
+
+      {editSession && <EditSessionSheet doc={editSession} onClose={() => setEditSession(null)} />}
 
       <Sheet open={addOpen && !!day} onClose={() => setAddOpen(false)} title={`Add exercise to ${day?.name ?? ''}`}>
         <Field label="Search"><input className={inputCls} value={addQuery} onChange={(e) => setAddQuery(e.target.value)} placeholder="Exercise name" /></Field>
@@ -200,5 +213,67 @@ export default function TrainScreen({ go }: { go: Go }) {
         <Notice tone="info"><span className="mt-2 block">Tip: the library shows which muscles each exercise trains. A muscle id filter such as "pectoralis_major" works too.</span></Notice>
       </Sheet>
     </div>
+  );
+}
+
+/** Edit a saved workout: change weight and reps of each set, mark sets done or skipped, or remove an exercise. */
+function EditSessionSheet({ doc, onClose }: { doc: SessionDoc; onClose: () => void }) {
+  const [draft, setDraft] = useState<SessionDoc>(() => JSON.parse(JSON.stringify(doc)) as SessionDoc);
+  const [busy, setBusy] = useState(false);
+  const updateSet = (exId: string, setId: string, patch: { weightKg?: number; reps?: number; done?: boolean }) => {
+    setDraft((cur) => ({ ...cur, exercises: cur.exercises.map((e) => (e.id !== exId ? e : {
+      ...e,
+      sets: e.sets.map((st) => (st.id === setId ? { ...st, ...patch } : st)),
+    })) }));
+  };
+  const removeExercise = (exId: string) => {
+    setDraft((cur) => ({ ...cur, exercises: cur.exercises.filter((e) => e.id !== exId) }));
+  };
+  const save = async () => {
+    const hasDone = draft.exercises.some((e) => e.status !== 'skipped' && e.sets.some((st) => st.done));
+    if (!hasDone) { toast('Keep at least one completed set, or delete the workout instead.'); return; }
+    setBusy(true);
+    try {
+      await saveSession({ ...draft, status: draft.status === 'abandoned' ? 'partial' : draft.status });
+      toast('Workout updated. Analytics recalculated.');
+      onClose();
+    } catch (err) { toast(err instanceof Error ? err.message : 'Could not save the workout.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Sheet open onClose={onClose} title="Edit workout">
+      <p className="mb-3 text-[11px] leading-relaxed text-steel">Fix a wrong weight or rep count, or mark a set as not done. Changes recalculate strength, records and heatmap.</p>
+      <div className="space-y-2.5">
+        {draft.exercises.map((ex) => {
+          const def = EXERCISE_BY_ID[ex.exerciseId];
+          return (
+            <div key={ex.id} className="rounded-xl border border-line/70 bg-carbon p-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="min-w-0 truncate text-xs font-semibold text-bone">{def?.name ?? ex.exerciseId}</p>
+                <button type="button" className="shrink-0 text-[10px] font-semibold text-error" onClick={() => removeExercise(ex.id)}>Remove</button>
+              </div>
+              <div className="space-y-1.5">
+                {ex.sets.map((st, i) => (
+                  <div key={st.id} className="flex items-center gap-1.5 text-[11px]">
+                    <span className="w-8 shrink-0 text-steel">Set {i + 1}</span>
+                    <label className="flex items-center gap-1 text-steel">kg
+                      <input aria-label={`Set ${i + 1} weight`} type="number" inputMode="decimal" min="0" step="0.5" className="w-16 rounded-md border border-line bg-graphite px-1.5 py-1 text-xs text-bone" value={st.weightKg} onChange={(e) => updateSet(ex.id, st.id, { weightKg: Math.max(0, Number(e.target.value) || 0) })} />
+                    </label>
+                    <label className="flex items-center gap-1 text-steel">reps
+                      <input aria-label={`Set ${i + 1} reps`} type="number" inputMode="numeric" min="0" step="1" className="w-14 rounded-md border border-line bg-graphite px-1.5 py-1 text-xs text-bone" value={st.reps} onChange={(e) => updateSet(ex.id, st.id, { reps: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+                    </label>
+                    <button type="button" aria-pressed={st.done} className={`ml-auto shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold ${st.done ? 'bg-lime text-ink' : 'bg-graphite text-steel'}`} onClick={() => updateSet(ex.id, st.id, { done: !st.done })}>{st.done ? 'Done' : 'Not done'}</button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Btn onClick={() => void save()} disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Btn>
+        <Btn variant="ghost" onClick={onClose}>Cancel</Btn>
+      </div>
+    </Sheet>
   );
 }

@@ -31,6 +31,7 @@ OWNER_EMAIL=owner@strive.test npm run dev               # then: node scripts/e2e
 node scripts/e2e-anatomy.mjs http://127.0.0.1:5173      # 9 checks: anatomy toggle, re-click deselect, camera restore
 node scripts/e2e-gymbro.mjs http://127.0.0.1:5173       # 23 checks: two accounts; deletes both test accounts
 node scripts/e2e-full.mjs http://127.0.0.1:5173         # 36 checks: full app walk from login; deletes the test account
+node scripts/e2e-overhaul.mjs http://127.0.0.1:5173 http://127.0.0.1:8787   # 12 checks: overhaul features; deletes the test account
 # Every e2e script also accepts a live URL, for example:
 # E2E_OWNER_EMAIL=you@example.com E2E_OWNER_PASSWORD='...' node scripts/e2e-admin.mjs https://strive-q281ak.freebuff.site
 ```
@@ -61,19 +62,19 @@ node scripts/e2e-full.mjs http://127.0.0.1:5173         # 36 checks: full app wa
 | Onboarding | Working | All requested fields, Skip → defaults (muscle gain, 6 days/week, beginner, no limitations). Editable in Profile. |
 | Navigation | Working | Bottom bar: Home, Anatomy, Workout, Progress, Profile. Menu/sidebar adds Exercise Library, Adaptive Coach, Gym Buddies, Challenges, Nutrition, Recovery, Reports, Strength, Physique, Muscle Intelligence, Notifications, Subscription, Academy, Settings, Owner Admin (owner). |
 | Home dashboard | Working | Today's workout, streak, weekly consistency, volume, PRs, scheduled and under-trained muscles, completion %, buddy activity, quick-start, upcoming sessions, recommendations — all from real data. |
-| 3D Anatomy | Working | Male/female study models (362 separate muscles, 272 bones each), 360° orbit, zoom/touch, search, deep layer, skeleton/combined/X-ray/isolation/joints modes, presets/reset. Female breast tissue is the new closed volumetric `Breast_Tissue_Left`/`Breast_Tissue_Right` mesh (`#C6A36B`, roughness 0.8) with visibility toggle; old flat meshes removed. Not medically reviewed. Individual 3D exercise demonstrations are removed. |
+| 3D Anatomy | Working | Male/female study models (362 separate muscles, 272 bones each), 360° orbit, zoom/touch, search, deep layer, natural colours, turntable, presets/reset, fullscreen, heatmap. One simple view mode: the extra modes (muscles only, skeleton, X-ray, isolate, joints) are removed from the screen. Foot and hand meshes no longer map to forearm or back muscles; small muscles outside the 55 STRIVE muscle records select their region (for example foot, neck or forearm region) instead of a wrong muscle. Not medically reviewed. |
 | Exercise library | Working | 149 exercises with muscles, equipment, difficulty, steps, breathing, mistakes, safety, alternatives, rep ranges; region/muscle/equipment/difficulty/goal filters. Historical 271 list was not available. |
-| Workout planning/logging | Working | Generated and custom routines, live session check-off, sets/reps/weight/RPE, rest timer, warm-up sets, notes, replace/reorder, save/resume, finish; duration, volume, PRs and muscle contributions auto-calculated. Offline-first queue with idempotent sync. |
+| Workout planning/logging | Working | Pattern-based plan generator (equipment, experience, goal, limitations aware) with a plan check (`validateProgram`); generated plans pass the check for 2, 3, 4 and 6 days. Custom routines, live session check-off, sets/reps/weight/RPE, rest timer, warm-up sets, notes, replace/reorder, save/resume, finish. Saved workouts can be edited in Workout history (weights, reps, done sets, remove exercise). Offline-first queue with idempotent sync. |
 | Progress | Working | Body weight, measurements, estimated 1RM (Epley), volume, frequency, PRs, consistency, weekly/monthly comparisons, charts. Real data only. |
 | Muscle balance | Working | 3D training heatmap (weekly/monthly/frequency/volume/neglected/strength/recovery), direct/indirect sets, recovery estimates labelled as estimates. |
 | Gym Buddies | Working | Username search, invite links with copy, WhatsApp share and offline QR code, requests, leaderboards, challenges, reactions, privacy, block/report. Free limits (1 Gym Bro, 3 routines) enforced server-side in Freemium mode; Pro unlocks unlimited Gym Bros and up to 7 routines. |
-| Adaptive Coach | Working | Deterministic explainable rules over the user's plan, sessions, recovery and weight; safety items always free. No paid LLM provider connected. |
-| Nutrition | Working | Food log with macros and cost; 30-day budget meal planner (server route checks `meal_planner` feature and logs use). |
+| Adaptive Coach | Working | Deterministic explainable rules over the user's plan, sessions, recovery, weight and nutrition (low protein and low calorie tips follow the user's diet and budget). Safety items always free. No paid LLM provider connected. |
+| Nutrition | Working | Diary with seven meal categories (Breakfast, Lunch, Evening Supper / Snacks, Pre-workout, Post-workout, Dinner, Other), food search over 1,937 foods (USDA FoodData Central SR Legacy + Survey Foods + 28 marked curated Indian/supplement estimates), household serving units with gram scaling, multi-item meal list, recent foods, favourites, manual calorie or full-macro entries (unknown macros are never invented), edit/delete entries, personal targets with manual override, insights (7-day average), custom foods, recipes with ingredient search and gram edits, saved meals, and a meal planner with a 7-day rotating menu, provided hostel/mess meals, weekly grocery list, swaps, “I ate this” logging and shortfall notes. |
 | Recovery | Working | Sleep/soreness/fatigue check-ins, estimated recovery score and trends. |
 | Reports / Strength / Physique | Working | Weekly/monthly reports, progression tables and plateau detection, body weight/measurements, private progress photos. |
 | Notifications | Working (in-app) | Notifications for buddy activity, challenges, PRs, billing announcements; per-category switches in Profile. Push (FCM/APNs) and scheduled phone reminders not connected. |
 | Offline | Partial | Workout logging queue, cached state, browser asset caching. Profile/social changes need connection. No service worker anatomy bundle. |
-| Backend | Working | Cloudflare Worker + D1, idempotent migrations in `src/server/schema.mjs` (v1 core + v2 owner/usage/AI-cost/feedback/promo), 149 exercises, muscles, foods, default config seeded automatically. |
+| Backend | Working | Cloudflare Worker + D1, idempotent migrations in `src/server/schema.mjs` (v1 core + v2 owner/usage/AI-cost/feedback/promo + v3 food database, custom foods, recipes, saved meals, targets, favourites and `macros_known`), 149 exercises, 55 muscles, 24 budget foods and 1,937 searchable foods seeded automatically, default config. |
 | Public website | Working | Overview, feature showcase, Free vs Pro comparison (from live config), reference pricing, FAQ, download options, privacy policy, terms of service, support/contact form. |
 | Owner Admin | Working | Owner-only `#/admin`, API-tested and browser-tested. |
 
@@ -98,6 +99,8 @@ QR/WhatsApp sharing and server-side Free limits for Gym Bros and routines are bu
 worker.mjs                  Cloudflare Worker: /api routes + static assets with SPA fallback
 deploy.json                 Sites deploy manifest (worker + src/server modules + dist-deploy)
 src/server/api.mjs          API routes, auth, entitlements, open access/testing, admin, social, sync
+src/server/nutrition.mjs    Food diary, food database search, custom foods, recipes, saved meals, targets, favourites, meal planner
+src/server/foods.mjs        Generated food database (1,937 foods, per 100 g values and sources)
 src/server/schema.mjs       Idempotent migrations and seed runner
 src/server/clientdata.mjs   client exercise/seed bridge
 src/server/seed.mjs         seed data exporter
@@ -110,13 +113,15 @@ src/lib/*                   analytics, coach, nutrition, academy, fitness, detai
 src/components/AnatomyViewer.tsx   3D anatomy viewer (three.js, GLB study models)
 src/data/*                  149 exercises, 55 muscle records, motions/patterns, metadata
 public/assets/anatomy/*     Licensed GLB models and attribution
-scripts/*                   dev servers, validation, e2e smoke/admin/anatomy/gymbro/full, seed/manifest tools
-tests/*                     Bun unit and API integration tests (61 tests)
+src/data/foodsSeed.json     Food database seed source (built by scripts/build-food-db.mjs from USDA files and curated estimates)
+scripts/*                   dev servers, validation, e2e smoke/admin/anatomy/gymbro/full/overhaul, food DB builder, seed/manifest tools
+tests/*                     Bun unit and API integration tests (75 tests)
 docs/API.md                 Endpoint reference and entitlement contract
 docs/DEPLOYMENT.md          Build, secrets, deploy, verification and external blockers
 docs/COMPLETION-AUDIT.md    Full brief audit with status and external blockers
 docs/requirements-audit.md  Anatomy/exercise requirement audit and historical verification log
 docs/asset-register.md      Licence register
+docs/PRODUCTION-OVERHAUL.md Overhaul report: root causes, fixes, data sources, tests, limits
 docs/exercise-registry.*    Exercise catalogue registry (149 records)
 .env.example                Environment/secrets template
 ```

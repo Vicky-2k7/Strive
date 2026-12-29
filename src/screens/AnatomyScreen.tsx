@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Go } from '../App';
 import type { Muscle } from '../types';
-import AnatomyViewer, { type AnatomyMode } from '../components/AnatomyViewer';
+import AnatomyViewer from '../components/AnatomyViewer';
 import { Badge, Btn, Card, Chip, Icon, PageHeader, Notice, Sheet, Stat } from '../components/ui';
 import { MUSCLES, MUSCLE_BY_ID, REGION_LABELS } from '../data/muscles';
 import { LIMITATION_MUSCLES, exercisesForMuscle } from '../data/metadata';
@@ -13,16 +13,10 @@ import {
 import { hasFeature, saveProfile, useApp } from '../lib/store';
 import { EXERCISE_BY_ID } from '../data/metadata';
 
-const ANATOMY_MODES: { id: AnatomyMode; label: string }[] = [
-  { id: 'combined', label: 'Combined' }, { id: 'muscles', label: 'Muscles' }, { id: 'skeleton', label: 'Skeleton' },
-  { id: 'xray', label: 'X-ray' }, { id: 'isolation', label: 'Isolate' }, { id: 'joints', label: 'Joints' },
-];
-
 export default function AnatomyScreen({ go }: { go: Go }) {
   const s = useApp();
   const p = s.profile;
   const [gender, setGender] = useState<'male' | 'female'>(p?.anatomyModel ?? 'male');
-  const [anatomyMode, setAnatomyMode] = useState<AnatomyMode>('combined');
   const [heatMode, setHeatMode] = useState<HeatmapMode>('weekly');
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
@@ -131,7 +125,7 @@ export default function AnatomyScreen({ go }: { go: Go }) {
           selectedGroups={selectedGroups}
           selectedPartKey={selectedPartKey}
           onSelect={(id, group, part) => selectMuscle(id, group, part ?? null)}
-          mode={anatomyMode}
+          mode="combined"
           showDeep={showDeep}
           naturalColors={naturalColors}
           demo={demo}
@@ -141,12 +135,10 @@ export default function AnatomyScreen({ go }: { go: Go }) {
           heightClass="h-[52vh] min-h-[340px] lg:h-[62vh]"
         />
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {ANATOMY_MODES.map((m) => <Chip key={m.id} active={anatomyMode === m.id} onClick={() => setAnatomyMode(m.id)}>{m.label}</Chip>)}
-          <span className="mx-1 h-4 w-px bg-line" />
           <Chip active={showDeep} onClick={() => setShowDeep((v) => !v)}>Deep layer</Chip>
           {gender === 'female' && <Chip active={showSoftTissue} onClick={() => setShowSoftTissue((v) => !v)}>Breast tissue</Chip>}
           <Chip active={naturalColors} onClick={() => setNaturalColors((v) => !v)}>Natural colours</Chip>
-          <Chip active={demo} onClick={() => { setDemo((v) => { if (!v && (selected || selectedGroupKey)) setAnatomyMode('isolation'); else if (v && anatomyMode === 'isolation') setAnatomyMode('combined'); return !v; }); }}>Turntable</Chip>
+          <Chip active={demo} onClick={() => setDemo((v) => !v)}>Turntable</Chip>
         </div>
       </Card>
 

@@ -2,6 +2,7 @@
 // The same handler also runs in the local Bun development server (scripts/dev-api.mjs).
 import { ensureSchema } from './schema.mjs';
 import { seedClientData } from './clientdata.mjs';
+import * as nutritionApi from './nutrition.mjs';
 
 const SESSION_DAYS = 30;
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
@@ -436,113 +437,6 @@ function challengeScore(type, stats, rules, sessions) {
 // ---------------------------------------------------------------------------
 // Budget meal planner (Pro)
 // ---------------------------------------------------------------------------
-function nutritionTargets(profile) {
-  const w = Number(profile?.weightKg) || 70;
-  const h = Number(profile?.heightCm) || 170;
-  const age = Number(profile?.age) || 25;
-  const sexConst = profile?.gender === 'female' ? -161 : 5;
-  const bmr = 10 * w + 6.25 * h - 5 * age + sexConst;
-  const base = w > 0 && profile?.weightKg ? bmr * 1.5 : 2100;
-  const goal = profile?.primaryGoal ?? 'muscle-gain';
-  let adj = 1.05;
-  if (goal === 'fat-loss' || goal === 'weight-loss') adj = 0.82;
-  else if (goal === 'muscle-gain' || goal === 'strength') adj = 1.1;
-  const calories = Math.round((base * adj) / 10) * 10;
-  const proteinG = Math.round(w * (goal === 'fat-loss' || goal === 'weight-loss' ? 1.9 : 1.7));
-  const fatG = Math.round(w * 0.8);
-  const carbsG = Math.max(80, Math.round((calories - proteinG * 4 - fatG * 9) / 4));
-  return { calories, proteinG, carbsG, fatG };
-}
-async function buildMealPlan(env, profile, input) {
-  const foods = (await env.DB.prepare('SELECT * FROM foods').all()).results.map((f) => ({
-    id: f.id, name: f.name, category: f.category, unit: f.unit, proteinG: f.protein_g, carbsG: f.carbs_g, fatG: f.fat_g, calories: f.calories, priceInr: f.price_inr, veg: !!f.veg, tags: JSON.parse(f.tags || '[]'),
-  }));
-  const targets = nutritionTargets(profile);
-  const days = Math.max(1, Math.min(31, Math.round(Number(input.days) || 30)));
-  const budget = Math.max(100, Math.min(100000, Number(input.budgetInr) || 1500));
-  const diet = ['veg', 'nonveg', 'vegan', 'eggetarian'].includes(input.diet) ? input.diet : 'veg';
-  const restrictions = new Set(Array.isArray(input.restrictions) ? input.restrictions : []);
-  const hostelMeals = !!input.hostelMeals;
-  const cooking = ['none', 'basic', 'kitchen'].includes(input.cooking) ? input.cooking : 'basic';
-  const tags = new Set(foods.flatMap((f) => f.tags));
-  let list = foods.filter((f) => {
-    if (f.tags.includes('optional')) return false;
-    if (diet === 'veg' && !f.veg) return false;
-    if (diet === 'vegan' && (f.category === 'dairy' || !f.veg)) return false;
-    if (diet === 'eggetarian' && !f.veg && f.id !== 'egg' && f.id !== 'egg_white') return false;
-    if (cooking === 'none' && (f.tags.includes('hostel') === false && ['chicken', 'paneer', 'egg', 'egg_white', 'milk_toned', 'curd', 'banana', 'peanuts', 'bread', 'groundnut_chikki', 'sattu'].includes(f.id) === false)) return false;
-    if (restrictions.has('lactose') && (f.category === 'dairy' || f.tags.includes('lactose'))) return false;
-    if (restrictions.has('eggs') && (f.id === 'egg' || f.id === 'egg_white')) return false;
-    if (restrictions.has('nuts') && (f.id === 'peanuts' || f.id === 'groundnut_chikki')) return false;
-    if (restrictions.has('gluten') && ['roti', 'bread', 'oats'].includes(f.id)) return false;
-    if (restrictions.has('soy') && f.id === 'soya_chunks') return false;
-    return true;
-  });
-  // Hostel or cafeteria meals cover part of the daily need; the supplementary budget covers the rest.
-  const coverFraction = hostelMeals ? 0.5 : 0;
-  const needProtein = Math.max(0, Math.round(targets.proteinG * (1 - coverFraction)));
-  const needCalories = Math.max(0, Math.round(targets.calories * (1 - coverFraction)));
-  const dailyBudget = Math.round((budget / days) * 100) / 100;
-  const proteinFoods = list.filter((f) => f.proteinG >= 5 && f.category !== 'fat').sort((a, b) => a.priceInr / a.proteinG - b.priceInr / b.proteinG);
-  const carbFoods = list.filter((f) => f.carbsG >= 20).sort((a, b) => a.priceInr / a.carbsG - b.priceInr / b.carbsG);
-  const fatFoods = list.filter((f) => (f.category === 'fat' || f.category === 'snack') && !f.tags.includes('optional')).sort((a, b) => a.priceInr - b.priceInr);
-  const picked = [];
-  let protein = 0, calories = 0, cost = 0;
-  const tryAdd = (food, qty) => {
-    const addCost = food.priceInr * qty;
-    if (cost + addCost > dailyBudget + 0.001) return false;
-    picked.push({ food, qty });
-    protein += food.proteinG * qty;
-    calories += food.calories * qty;
-    cost += addCost;
-    return true;
-  };
-  // 1) Cover protein with the cheapest suitable sources.
-  for (const f of proteinFoods) {
-    if (protein >= needProtein) break;
-    const gap = needProtein - protein;
-    let qty = Math.ceil(gap / Math.max(1, f.proteinG));
-    qty = Math.max(1, Math.min(qty, 6));
-    while (qty > 0 && !tryAdd(f, qty)) qty -= 1;
-  }
-  // 1b) If budget was too small for the protein target, fill remaining budget with the cheapest protein per rupee.
-  if (protein < needProtein) {
-    for (const f of proteinFoods) {
-      while (protein < needProtein && tryAdd(f, 1)) { /* keep adding until budget stops it */ }
-      if (protein >= needProtein) break;
-    }
-  }
-  // 2) Fill calories with cheap carbs.
-  for (const f of carbFoods) {
-    if (calories >= needCalories) break;
-    let qty = Math.max(1, Math.min(4, Math.ceil((needCalories - calories) / Math.max(1, f.calories))));
-    while (qty > 0 && !tryAdd(f, qty)) qty -= 1;
-  }
-  // 3) Small amount of fat if budget allows.
-  if (fatFoods.length > 0 && calories < needCalories) tryAdd(fatFoods[0], 1);
-  const agg = new Map();
-  for (const p of picked) {
-    const cur = agg.get(p.food.id) ?? { ...p.food, qty: 0 };
-    cur.qty += p.qty;
-    agg.set(p.food.id, cur);
-  }
-  const items = [...agg.values()].map((f) => ({ id: f.id, name: f.name, unit: f.unit, qtyPerDay: f.qty, proteinG: Math.round(f.proteinG * f.qty), calories: Math.round(f.calories * f.qty), costPerDay: Math.round(f.priceInr * f.qty * 100) / 100, monthlyCost: Math.round(f.priceInr * f.qty * days * 100) / 100, veg: f.veg }));
-  const monthlyCost = Math.round(cost * days * 100) / 100;
-  return {
-    days, dailyBudgetInr: dailyBudget, monthlyBudgetInr: budget,
-    targets, diet, hostelMeals, cooking,
-    coverage: { proteinG: Math.round(protein), calories: Math.round(calories) },
-    shortfall: protein < needProtein ? { proteinGapG: Math.round(needProtein - protein), note: 'The budget is too small to reach the protein target with the allowed foods. Increase the budget, add eggs/pulses, or discuss cheaper options with a dietitian.' } : null,
-    items, monthlyCost, withinBudget: monthlyCost <= budget + 0.01,
-    mealIdeas: [
-      hostelMeals ? 'Use the hostel breakfast and lunch for the covered half of the day.' : 'Breakfast: oats or poha with milk or curd and fruit.',
-      `Lunch/dinner: roti or rice with dal or chana and mixed vegetables.`,
-      `Add the listed protein foods across 2-3 meals to reach about ${Math.round(protein)} g protein per day from the plan.`,
-    ],
-    note: 'All food prices are planning estimates in INR for a typical Indian city and can differ by store and season. Macros are approximate typical values. This plan is general information, not medical or dietetic advice.',
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -638,7 +532,7 @@ async function authMe(env, user) {
 
 async function bootstrap(request, env, user) {
   const uid = user.id;
-  const [profile, settings, program, allSessions, weights, measurements, photos, nutrition, recovery, friendRows, incoming, outgoing, blocked, activity, challengeRows, participantRows, notifications, entitlement, price, plansRows] = await Promise.all([
+  const [profile, settings, program, allSessions, weights, measurements, photos, nutrition, recovery, friendRows, incoming, outgoing, blocked, activity, challengeRows, participantRows, notifications, entitlement, price, plansRows, customFoodsRows, recipesRows, savedMealsRows, targetsRow, favRows] = await Promise.all([
     getProfile(env, uid), getSettings(env, uid), getProgram(env, uid), loadSessions(env, uid),
     env.DB.prepare('SELECT id, date, weight_kg, note FROM body_weight_logs WHERE user_id = ? ORDER BY date ASC').bind(uid).all(),
     env.DB.prepare('SELECT id, date, data FROM body_measurements WHERE user_id = ? ORDER BY date ASC').bind(uid).all(),
@@ -655,6 +549,11 @@ async function bootstrap(request, env, user) {
     env.DB.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').bind(uid).all(),
     ensureEntitlement(env, uid), pricing(env),
     env.DB.prepare('SELECT id, data FROM programs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5').bind(uid).all(),
+    env.DB.prepare('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY created_at DESC LIMIT 200').bind(uid).all(),
+    env.DB.prepare('SELECT * FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100').bind(uid).all(),
+    env.DB.prepare('SELECT * FROM saved_meals WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(uid).all(),
+    env.DB.prepare('SELECT data FROM nutrition_targets WHERE user_id = ?').bind(uid).first(),
+    env.DB.prepare('SELECT food_key, name FROM food_favorites WHERE user_id = ? ORDER BY created_at DESC LIMIT 100').bind(uid).all(),
   ]);
   const invite = await ensureInvite(env, uid);
   const cfg = await getConfig(env);
@@ -676,7 +575,12 @@ async function bootstrap(request, env, user) {
     weights: (weights.results ?? []).map((w) => ({ id: w.id, date: w.date, weightKg: w.weight_kg, note: w.note ?? undefined })),
     measurements: (measurements.results ?? []).map((m) => ({ id: m.id, date: m.date, ...JSON.parse(m.data) })),
     photos: (photos.results ?? []).map((p) => ({ id: p.id, date: p.date, label: p.label ?? undefined, mime: p.mime })),
-    nutrition: (nutrition.results ?? []).map((n) => ({ id: n.id, date: n.date, meal: n.meal, foodId: n.food_id, name: n.name, qty: n.qty, calories: n.calories, proteinG: n.protein_g, carbsG: n.carbs_g, fatG: n.fat_g, costInr: n.cost_inr ?? undefined })),
+    nutrition: (nutrition.results ?? []).map(nutritionApi.mapNutritionRow),
+    customFoods: (customFoodsRows.results ?? []).map(nutritionApi.mapCustomFoodRow),
+    recipes: (recipesRows.results ?? []).map(nutritionApi.mapRecipeRow),
+    savedMeals: (savedMealsRows.results ?? []).map(nutritionApi.mapSavedMealRow),
+    nutritionTargets: targetsRow ? JSON.parse(targetsRow.data) : null,
+    foodFavorites: (favRows.results ?? []).map((f) => ({ key: f.food_key, name: f.name })),
     recovery: (recovery.results ?? []).map((r) => ({ id: r.id, date: r.date, sleepHours: r.sleep_hours, sleepQuality: r.sleep_quality, soreness: r.soreness, fatigue: r.fatigue, notes: r.notes ?? undefined })),
     friends, incoming: incoming.results ?? [], outgoing: outgoing.results ?? [], blocked: blocked.results ?? [],
     activity: activityRows.map((a) => ({ id: a.id, userId: a.user_id, username: a.username, name: a.name, type: a.type, text: a.text, createdAt: a.created_at })),
@@ -867,26 +771,6 @@ async function deletePhoto(env, user, id) {
   if (!row) return json({ ok: true });
   if (row.user_id !== user.id) return fail(403, 'Progress photos are private.');
   await env.DB.prepare('DELETE FROM progress_photos WHERE id = ?').bind(id).run();
-  return json({ ok: true });
-}
-async function addNutrition(request, env, user) {
-  const body = await request.json().catch(() => null);
-  if (!body || !validDate(body.date) || !Array.isArray(body.items)) return fail(400, 'Invalid food log.');
-  const meal = ['breakfast', 'lunch', 'dinner', 'snack'].includes(body.meal) ? body.meal : 'snack';
-  for (const item of body.items.slice(0, 30)) {
-    const qty = Math.max(0.1, Math.min(50, Number(item.qty) || 1));
-    const name = String(item.name ?? 'Food').slice(0, 80);
-    await env.DB.prepare('INSERT INTO nutrition_logs (id, user_id, date, meal, food_id, name, qty, calories, protein_g, carbs_g, fat_g, cost_inr, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(uid('nl'), user.id, body.date, meal, item.foodId ? String(item.foodId).slice(0, 40) : null, name, qty, Math.max(0, Number(item.calories) || 0), Math.max(0, Number(item.proteinG) || 0), Math.max(0, Number(item.carbsG) || 0), Math.max(0, Number(item.fatG) || 0), item.costInr == null ? null : Math.max(0, Number(item.costInr) || 0), nowIso()).run();
-  }
-  const rows = await env.DB.prepare('SELECT * FROM nutrition_logs WHERE user_id = ? AND date >= date("now", "-120 day") ORDER BY date DESC, created_at DESC LIMIT 800').bind(user.id).all();
-  return json({ nutrition: (rows.results ?? []).map((n) => ({ id: n.id, date: n.date, meal: n.meal, foodId: n.food_id, name: n.name, qty: n.qty, calories: n.calories, proteinG: n.protein_g, carbsG: n.carbs_g, fatG: n.fat_g, costInr: n.cost_inr ?? undefined })) }, 201);
-}
-async function deleteNutrition(env, user, id) {
-  const row = await env.DB.prepare('SELECT user_id FROM nutrition_logs WHERE id = ?').bind(id).first();
-  if (!row) return json({ ok: true });
-  if (row.user_id !== user.id) return fail(403, 'Not allowed.');
-  await env.DB.prepare('DELETE FROM nutrition_logs WHERE id = ?').bind(id).run();
   return json({ ok: true });
 }
 async function putRecovery(request, env, user) {
@@ -1132,7 +1016,7 @@ async function deleteAccount(request, env, user) {
   if (body?.confirm !== 'DELETE') return fail(400, 'Send confirm: "DELETE" to delete your account.');
   await env.DB.prepare('DELETE FROM exercise_sets WHERE user_id = ?').bind(user.id).run();
   await env.DB.prepare('DELETE FROM session_exercises WHERE session_id IN (SELECT id FROM workout_sessions WHERE user_id = ?)').bind(user.id).run();
-  const tables = ['workout_sessions', 'programs', 'profiles', 'settings', 'body_weight_logs', 'body_measurements', 'progress_photos', 'nutrition_logs', 'recovery_logs', 'personal_records', 'social_activity', 'challenge_participants', 'notifications', 'entitlements', 'sessions', 'invite_links', 'usage_events', 'ai_usage', 'feedback'];
+  const tables = ['workout_sessions', 'programs', 'profiles', 'settings', 'body_weight_logs', 'body_measurements', 'progress_photos', 'nutrition_logs', 'recovery_logs', 'personal_records', 'social_activity', 'challenge_participants', 'notifications', 'entitlements', 'sessions', 'invite_links', 'usage_events', 'ai_usage', 'feedback', 'custom_foods', 'recipes', 'saved_meals', 'nutrition_targets', 'food_favorites', 'meal_plans'];
   for (const t of tables) {
     await env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(user.id).run();
   }
@@ -1456,8 +1340,24 @@ route('POST', '/api/measurements', putMeasurement);
 route('POST', '/api/photos', putPhoto);
 route('GET', '/api/photos/:id/data', (request, env, user, params) => getPhotoData(env, user, params.id));
 route('DELETE', '/api/photos/:id', (request, env, user, params) => deletePhoto(env, user, params.id));
-route('POST', '/api/nutrition', addNutrition);
-route('DELETE', '/api/nutrition/:id', (request, env, user, params) => deleteNutrition(env, user, params.id));
+route('POST', '/api/nutrition', nutritionApi.addNutrition);
+// Fixed paths must come before /api/nutrition/:id.
+route('GET', '/api/nutrition/targets', nutritionApi.getNutritionTargets);
+route('PUT', '/api/nutrition/targets', nutritionApi.putNutritionTargets);
+route('POST', '/api/nutrition/favorites', nutritionApi.addFavorite);
+route('DELETE', '/api/nutrition/favorites/:key', (request, env, user, params) => nutritionApi.removeFavorite(env, user, params.key));
+route('PUT', '/api/nutrition/:id', (request, env, user, params) => nutritionApi.updateNutrition(request, env, user, params.id));
+route('DELETE', '/api/nutrition/:id', (request, env, user, params) => nutritionApi.deleteFoodLog(env, user, params.id));
+route('GET', '/api/food-db/search', nutritionApi.searchFoodDb, { auth: false });
+route('GET', '/api/food-db/:id', nutritionApi.getFoodItem, { auth: false });
+route('POST', '/api/custom-foods', nutritionApi.createCustomFood);
+route('PUT', '/api/custom-foods/:id', (request, env, user, params) => nutritionApi.updateCustomFood(request, env, user, params.id));
+route('DELETE', '/api/custom-foods/:id', (request, env, user, params) => nutritionApi.deleteOwnedRow(env, user, 'custom_foods', params.id));
+route('POST', '/api/recipes', nutritionApi.createRecipe);
+route('PUT', '/api/recipes/:id', (request, env, user, params) => nutritionApi.updateRecipe(request, env, user, params.id));
+route('DELETE', '/api/recipes/:id', (request, env, user, params) => nutritionApi.deleteOwnedRow(env, user, 'recipes', params.id));
+route('POST', '/api/saved-meals', nutritionApi.createSavedMeal);
+route('DELETE', '/api/saved-meals/:id', (request, env, user, params) => nutritionApi.deleteOwnedRow(env, user, 'saved_meals', params.id));
 route('POST', '/api/recovery', putRecovery);
 route('GET', '/api/foods', async (request, env) => {
   const rows = await env.DB.prepare('SELECT * FROM foods ORDER BY category, price_inr').all();
@@ -1535,7 +1435,7 @@ route('POST', '/api/import/legacy', importLegacy);
 async function mealPlanHandler(request, env, user) {
   const body = await request.json().catch(() => ({}));
   const profile = await getProfile(env, user.id);
-  const plan = await buildMealPlan(env, profile, body);
+  const plan = await nutritionApi.buildMealPlan(env, profile, body);
   await logUsage(env, user.id, 'meal_planner');
   return json(plan);
 }

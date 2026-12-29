@@ -60,18 +60,23 @@ const MUSCLE_ALIASES: Array<[RegExp, string[]]> = [
   [/biceps femoris/i, ['biceps_femoris']],
   [/semitendinosus/i, ['semitendinosus']],
   [/semimembranosus/i, ['semimembranosus']],
-  [/sartorius/i, ['sartorius']],
-  [/gracilis/i, ['gracilis']],
+  [/gracilis|pectineus/i, ['hip_adductors']],
   [/adductor/i, ['hip_adductors']],
+  // Foot and toe muscles are never forearm muscles. Keep these rules before the forearm rules.
+  [/extensor digitorum longus|extensor hallucis longus/i, ['tibialis_anterior']],
+  [/flexor hallucis longus|flexor digitorum longus|popliteus|plantaris/i, ['tibialis_posterior']],
+  [/flexor digitorum brevis|flexor accessorius|abductor hallucis|abductor digiti minimi of .*foot|lumbrical.*foot|plantar interosse|dorsal interossei.*foot|extensor hallucis brevis|flexor hallucis brevis|flexor digiti minimi brevis of .*foot|opponens digiti minimi of .*foot/i, []],
+  [/tibialis anterior/i, ['tibialis_anterior']],
   [/medial head of .*gastrocnemius|medial .*gastrocnemius/i, ['gastrocnemius_medial']],
   [/lateral head of .*gastrocnemius|lateral .*gastrocnemius/i, ['gastrocnemius_lateral']],
   [/gastrocnemius/i, ['gastrocnemius_medial', 'gastrocnemius_lateral']],
   [/soleus/i, ['soleus']],
-  [/tibialis anterior/i, ['tibialis_anterior']],
   [/tibialis posterior/i, ['tibialis_posterior']],
   [/fibularis|peroneus/i, ['fibularis_longus', 'fibularis_brevis']],
-  [/flexor.*forearm|forearm.*flexor|flexor carpi|flexor digitorum/i, ['forearm_flexors']],
-  [/extensor.*forearm|forearm.*extensor|extensor carpi|extensor digitorum/i, ['forearm_extensors']],
+  // Forearm flexors: wrist and finger flexors, pronators, long thumb flexor.
+  [/palmaris longus|pronator quadratus|pronator teres|flexor pollicis longus|flexor carpi|humeral head of flexor|ulnar head of flexor|flexor digitorum superficialis|flexor digitorum profundus|flexor.*forearm|forearm.*flexor/i, ['forearm_flexors']],
+  // Forearm extensors and supinators. "Extensor digitorum longus" (foot) is handled above.
+  [/extensor carpi|extensor digitorum(?! longus)|extensor indicis|extensor digiti minimi|extensor pollicis|abductor pollicis longus|supinator|extensor.*forearm|forearm.*extensor/i, ['forearm_extensors']],
   [/sternocleidomastoid/i, ['sternocleidomastoid']],
   [/scalenus|scalene/i, ['scalenes']],
   [/iliocostalis|longissimus|semispinalis|(?<!semi)spinalis/i, ['erector_spinae']],
@@ -122,18 +127,28 @@ function groupKeyFor(part: BodyJourneyPart, muscleIds: string[]) {
   let fallback = 'back_muscles';
   if (/chest|pectoral|serratus/.test(name)) fallback = 'chest_muscles';
   else if (/masseter|frontalis|orbicularis|temporalis|zygomatic|corrugat|depressor|mentalis|risorius|occipitalis/.test(name)) fallback = 'neck_muscles';
-  else if (/neck|scalene|scalenus|splenius/.test(name)) fallback = 'neck_muscles';
-  else if (/biceps|triceps|brachialis|upper arm|coracobrachialis/.test(name)) fallback = 'upper_arm_muscles';
-  else if (/forearm|wrist|flexor|extensor|pronator|supinator/.test(name)) fallback = 'forearm_muscles';
-  else if (/abdom|oblique|psoas|iliacus/.test(name)) fallback = 'abdominal_muscles';
-  else if (/glute|hip|adductor|piriformis/.test(name)) fallback = 'gluteal';
+  else if (/lumbar rotator|lumbar intertransversarius|interspinales lumborum|diaphragm/.test(name)) fallback = /diaphragm/.test(name) ? 'chest_muscles' : 'abdominal_muscles';
+  else if (/neck|scalene|scalenus|splenius|capitis|longus colli|hyoid|digastric|mylohyoid|geniohyoid|stylohyoid|sternohyoid|sternothyroid|thyrohyoid|omohyoid|platysma|cervicis|intertransversarii|rotator|masseter|temporalis|frontalis|zygomatic|orbicularis|temporoparietalis|corrugator|depressor|mentalis|risorius|bucinator|pterygoid|genioglossus|hyoglossus/.test(name)) fallback = 'neck_muscles';
+  // Feet and toes first: names like "flexor digitorum brevis" belong to the foot, not the forearm.
+  else if (/foot|toe|plantar|hallucis|lumbrical.*foot|interossei.*foot|flexor accessorius|flexor digitorum brevis|opponens digiti minimi of .*foot/.test(name)) fallback = 'foot_muscles';
+  else if (/gracilis|pectineus|obturator externus/.test(name)) fallback = side === 'l' || side === 'r' ? 'adductors' : 'gluteal';
+  else if (/gemellus|quadratus femoris|obturator internus|coccygeus|levator ani|puborectalis|pubococcygeus|iliococcygeus/.test(name)) fallback = 'gluteal';
   else if (/quadriceps|vastus|rectus femoris|sartorius/.test(name)) fallback = 'quadriceps';
+  else if (/iliotibial|glute|hip|adductor|piriformis/.test(name)) fallback = 'gluteal';
   else if (/hamstring|biceps femoris|semitendinosus|semimembranosus/.test(name)) fallback = 'hamstrings';
-  else if (/calf|gastrocnemius|soleus/.test(name)) fallback = 'calf';
-  else if (/tibialis|fibularis|peroneal/.test(name)) fallback = 'shin_muscles';
-  else if (/foot|plantar|hallucis|lumbrical/.test(name)) fallback = 'foot_muscles';
-  if (fallback === 'abdominal_muscles' || !side) return BODY_JOURNEY_GROUP_KEYS.has(fallback) ? fallback : 'abdominal_muscles';
-  return `${fallback}_${side}`;
+  else if (/calf|gastrocnemius|soleus|popliteus|plantaris|flexor hallucis longus|flexor digitorum longus/.test(name)) fallback = 'calf';
+  else if (/tibialis|fibularis|peroneal|extensor hallucis longus|extensor digitorum longus/.test(name)) fallback = 'shin_muscles';
+  else if (/biceps|triceps|brachialis|upper arm|coracobrachialis/.test(name)) fallback = 'upper_arm_muscles';
+  else if (/forearm|wrist|carp|hand|finger|thumb|thenar|hypothenar|pollicis|digiti|digitorum|lumbrical|interossei|opponens|flexor|extensor|pronator|supinator|palmaris/.test(name)) fallback = 'forearm_muscles';
+  else if (/abdom|oblique|psoas|iliacus|linea alba|quadratus lumborum/.test(name)) fallback = 'abdominal_muscles';
+  else if (/intercostal|diaphragm|subclavius|transversus thoracis|levatores costarum/.test(name)) fallback = 'chest_muscles';
+  else if (/serratus posterior/.test(name)) fallback = 'back_muscles';
+  if (BODY_JOURNEY_GROUP_KEYS.has(fallback)) return fallback;
+  for (const suffix of side ? [side] : ['l', 'r']) {
+    const key = `${fallback}_${suffix}`;
+    if (BODY_JOURNEY_GROUP_KEYS.has(key)) return key;
+  }
+  return 'abdominal_muscles';
 }
 
 const BODY_JOURNEY_GROUP_KEYS = new Set([

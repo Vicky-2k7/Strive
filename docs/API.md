@@ -40,11 +40,24 @@ Rate limits: register, guest and login 20–25 per 10 minutes per IP; recovery 1
 | POST | `/api/photos` | user | `{ date, dataUrl, label? }` JPEG/PNG/WebP under about 400 KB, private |
 | GET | `/api/photos/:id/data` | owner of photo | Returns data URL; other users get 403 |
 | DELETE | `/api/photos/:id` | owner of photo | |
-| POST | `/api/nutrition` | user | `{ date, meal, items[] }` |
-| DELETE | `/api/nutrition/:id` | user | |
+| POST | `/api/nutrition` | user | `{ date, meal, items[] }`; `meal` is one of breakfast, lunch, snack, preworkout, postworkout, dinner, other |
+| PUT | `/api/nutrition/:id` | user | Edit an entry: date, meal, name, quantity, serving, calories, optional macros (or `macrosKnown: false`), note |
+| DELETE | `/api/nutrition/:id` | user | Delete own entry |
+| GET | `/api/nutrition/targets` | user | Personal target overrides |
+| PUT | `/api/nutrition/targets` | user | `{ calories?, proteinG?, carbsG?, fatG?, fiberG?, waterMl? }`; null clears an override |
+| POST | `/api/nutrition/favorites` | user | `{ key, name }` add a food favourite |
+| DELETE | `/api/nutrition/favorites/:key` | user | Remove a food favourite |
+| GET | `/api/food-db/search?q=&category=&diet=&limit=&offset=` | public | Paginated food search with typo tolerance; returns `{ foods, total, query, attribution }` |
+| GET | `/api/food-db/:id` | public | One food with servings, per-100 g nutrients and source |
+| POST | `/api/custom-foods` | user | `{ name, brand?, servingLabel, servingGrams, kcal, proteinG, carbsG, fatG, fiberG?, ... }` |
+| PUT/DELETE | `/api/custom-foods/:id` | owner | Update or delete a custom food |
+| POST | `/api/recipes` | user | `{ name, servings, ingredients[] }` |
+| PUT/DELETE | `/api/recipes/:id` | owner | Update or delete a recipe |
+| POST | `/api/saved-meals` | user | `{ name, meal, items[] }` |
+| DELETE | `/api/saved-meals/:id` | owner | Delete a saved meal |
 | POST | `/api/recovery` | user | `{ date, sleepHours, sleepQuality, soreness, fatigue, notes? }` |
-| POST | `/api/nutrition/meal-plan` | feature `meal_planner` | 30-day budget meal plan from the user's profile; logs feature use |
-| GET | `/api/foods` | public | Food price/macro reference table |
+| POST | `/api/nutrition/meal-plan` | feature `meal_planner` | Budget meal plan from the user's profile and food database: `days`, `schedule` (7-day menu), `items`, `groceryList`, `swaps`, `shortfall`, `coverage`, `targets`, `estimates`, `mealIdeas`; logs feature use |
+| GET | `/api/foods` | public | Legacy 24-food budget reference table |
 | GET | `/api/muscles` | public | Muscle reference table |
 | GET | `/api/exercises?muscle=` | public | Exercise catalogue (149 records) |
 

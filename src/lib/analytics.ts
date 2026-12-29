@@ -178,18 +178,37 @@ export const HEATMAP_MODES: { id: HeatmapMode; label: string; hint: string }[] =
 // ---------------------------------------------------------------------------
 // Strength analytics
 // ---------------------------------------------------------------------------
+export type ExerciseLoadType = 'weighted' | 'bodyweight' | 'band' | 'timed' | 'cardio';
+/** How an exercise should be tracked. Missing weight on bodyweight, band or timed exercises is not zero performance. */
+export function exerciseLoadType(exerciseId: string): ExerciseLoadType {
+  const def = EXERCISE_BY_ID[exerciseId];
+  if (!def) return 'weighted';
+  const timed = ['plank', 'side_plank', 'carry', 'wall_slide', 'mountain_climber', 'burpee'].includes(def.pattern);
+  if (timed) return 'timed';
+  if (def.category === 'cardio') return 'cardio';
+  const hasExternalLoad = def.equipment.some((eq) => !['bodyweight', 'band', 'pullup-bar', 'bench'].includes(eq));
+  if (hasExternalLoad) return 'weighted';
+  if (def.equipment.includes('band')) return 'band';
+  return 'bodyweight';
+}
 export interface StrengthPoint {
   date: string; sessionId: string; topWeightKg: number; topReps: number; bestE1rm: number; volume: number; sets: number; avgReps: number;
 }
 export interface ExerciseStrength {
   exerciseId: string;
   points: StrengthPoint[];
+  loadType: ExerciseLoadType;
   firstWeightKg: number | null;
   currentWeightKg: number | null;
   highestWeightKg: number | null;
   bestE1rm: number | null;
   firstE1rm: number | null;
   changePct: number | null;
+  totalReps: number;
+  bestReps: number;
+  firstReps: number | null;
+  repsChangePct: number | null;
+  prsReps: { date: string; reps: number }[];
   e1rmChangePct28: number | null;
   totalSets: number;
   totalVolume: number;
@@ -221,7 +240,14 @@ export function buildStrength(sessions: SessionDoc[]): Record<string, ExerciseSt
   for (const [id, points] of Object.entries(byEx)) {
     points.sort((a, b) => a.date.localeCompare(b.date));
     const first = points[0]; const last = points[points.length - 1];
+    const loadType = exerciseLoadType(id);
     const bestE1rm = Math.max(...points.map((p) => p.bestE1rm));
+    const bestReps = Math.max(...points.map((p) => p.topReps));
+    const firstReps = points[0]?.topReps ?? null;
+    const repsChangePct = firstReps && firstReps > 0 ? Math.round(((bestReps - firstReps) / firstReps) * 1000) / 10 : null;
+    const prsReps: { date: string; reps: number }[] = [];
+    let runningReps = 0;
+    for (const p of points) if (p.topReps > runningReps) { runningReps = p.topReps; prsReps.push({ date: p.date, reps: p.topReps }); }
     let bestE1rmPoint = points[0];
     for (const p of points) if (p.bestE1rm >= bestE1rmPoint.bestE1rm) bestE1rmPoint = p;
     // PR timeline: a point is a PR when its best e1rm exceeds every earlier point.
@@ -243,10 +269,11 @@ export function buildStrength(sessions: SessionDoc[]): Record<string, ExerciseSt
       return sessionsSince >= 3 && daysSince >= 14;
     })();
     out[id] = {
-      exerciseId: id, points,
+      exerciseId: id, points, loadType,
       firstWeightKg: first.topWeightKg, currentWeightKg: last.topWeightKg, highestWeightKg: Math.max(...points.map((p) => p.topWeightKg)),
-      bestE1rm, firstE1rm: first.bestE1rm,
+      bestE1rm: loadType === 'weighted' || bestE1rm > 0 ? bestE1rm : null, firstE1rm: loadType === 'weighted' || first.bestE1rm > 0 ? first.bestE1rm : null,
       changePct: first.bestE1rm > 0 ? Math.round(((bestE1rm - first.bestE1rm) / first.bestE1rm) * 1000) / 10 : null,
+      totalReps: points.reduce((t, p) => t + p.topReps * p.sets, 0), bestReps, firstReps, repsChangePct, prsReps,
       e1rmChangePct28, totalSets: points.reduce((t, p) => t + p.sets, 0), totalVolume: points.reduce((t, p) => t + p.volume, 0),
       sessionCount: points.length, lastDate: last.date, plateau, prs, recent: (notes[id] ?? []).slice(-5).reverse(),
     };
@@ -293,6 +320,40 @@ function muscleStrengthTrend(id: string, strength: Record<string, ExerciseStreng
   }
   if (changes.length === 0) return null;
   return Math.round((changes.reduce((a, b) => a + b, 0) / changes.length) * 10) / 10;
+}
+
+/** Day key when the current plan became active. Ignored when it is later than "now" (for example sample data). */
+function planStartKey(program: Program | null, now: Date): string | null {
+  if (!program?.createdAt) return null;
+  const d = new Date(program.createdAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const key = dayKey(d);
+  return key <= dayKey(now) ? key : null;
+}
+/** Planned training dates for one muscle that have already passed since the plan started, split by whether a session was saved that day. */
+function plannedDaysForMuscle(program: Program | null, muscleId: string, from: Date, now: Date, doneKeys: Set<string>): { missed: number; elapsed: number } {
+  if (!program) return { missed: 0, elapsed: 0 };
+  const todayKey = dayKey(now);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const planStart = planStartKey(program, now);
+  const targets = new Set(expandMuscle(muscleId));
+  const scheduled = plannedDatesBetween(program, from, start);
+  let missed = 0; let elapsed = 0;
+  for (const p of scheduled) {
+    const key = dayKey(p.date);
+    if (key >= todayKey) continue;
+    if (planStart && key < planStart) continue;
+    const day = program.days.find((d) => d.id === p.programDayId) ?? program.days[scheduled.indexOf(p) % program.days.length];
+    if (!day) continue;
+    const trains = day.exercises.some((pe) => {
+      const def = EXERCISE_BY_ID[pe.exerciseId];
+      return !!def && [...def.primary, ...def.secondary].some((m) => expandMuscle(m).some((id) => targets.has(id)));
+    });
+    if (!trains) continue;
+    elapsed += 1;
+    if (!doneKeys.has(key)) missed += 1;
+  }
+  return { missed, elapsed };
 }
 
 export function muscleStats(sessions: SessionDoc[], profile: Profile | null, program: Program | null, opts: MuscleOptions = {}): { stats: MuscleStat[]; byId: Record<string, MuscleStat> } {
@@ -344,12 +405,22 @@ export function muscleStats(sessions: SessionDoc[], profile: Profile | null, pro
     const isPlanned = (planned[m.id] ?? 0) > 0;
     const last = lastTrained[m.id] ?? null;
     const hoursSince = last ? Math.max(0, (now.getTime() - new Date(last).getTime()) / 3600000) : null;
+    const doneKeys = new Set(sessions.filter((x) => x.status !== 'abandoned').map(sessionKey));
+    const scheduled = isPlanned ? plannedDaysForMuscle(program, m.id, from, now, doneKeys) : { missed: 0, elapsed: 0 };
+    const hasHistory = sessions.some((x) => x.status !== 'abandoned' && x.exercises.some((ex) => doneSets(ex).length > 0));
     let status: HeatStatus;
-    if (e === 0) status = isPlanned ? 'neglected' : 'none';
-    else if (isPlanned && pEff > 0 && e < pEff * 0.6 && e < target * 0.75) status = 'neglected';
-    else if (e <= target * 1.15) status = e >= target * 0.85 ? 'onTarget' : 'below';
-    else status = 'above';
-    if (e > 0 && e < target * 0.85 && e < target * 0.6) status = 'neglected';
+    if (e === 0) {
+      // Neutral until the plan has actually reached a scheduled session for this muscle and that session passed without work.
+      status = isPlanned && hasHistory && scheduled.missed >= 1 ? 'neglected' : 'none';
+    } else if (isPlanned && e < target * 0.85) {
+      const repeatedlyMissed = scheduled.missed >= 2 && e < target * 0.5;
+      const bigDrop = pEff > 0 && e < pEff * 0.6 && e < target * 0.75 && scheduled.missed >= 1;
+      status = repeatedlyMissed || bigDrop ? 'neglected' : 'below';
+    } else if (e <= target * 1.15) {
+      status = e >= target * 0.85 ? 'onTarget' : 'below';
+    } else {
+      status = 'above';
+    }
     const totalPlannedSets = Math.round(planned[m.id] ?? 0);
     const repairHours = Math.min(96, Math.max(24, (36 + e * 2.2) * recFactor));
     const recoveryPct = hoursSince === null ? 100 : Math.round(Math.max(0, Math.min(100, 100 * (1 - hoursSince / repairHours))));
@@ -359,9 +430,13 @@ export function muscleStats(sessions: SessionDoc[], profile: Profile | null, pro
     const lastTxt = last ? `${Math.round((hoursSince ?? 0) / 24 * 10) / 10} day(s) ago` : 'never recorded';
     if (status === 'neglected') {
       reason = isPlanned
-        ? (e === 0 ? `Your plan includes ${m.common} work (about ${totalPlannedSets} planned sets per week), but no working sets are recorded in the last ${rangeDays} days.`
-          : `You recorded ${totalPlannedSets} planned sets per week for ${m.common}, but only ${e} effective set(s) in the last ${rangeDays} days (target ${target}).`)
+        ? (e === 0 ? `Your plan includes ${m.common} work (about ${totalPlannedSets} planned sets per week), but no working sets are recorded in the last ${rangeDays} days. ${scheduled.missed} scheduled ${m.common} session(s) passed without a saved workout.`
+          : `You recorded ${totalPlannedSets} planned sets per week for ${m.common}, but only ${e} effective set(s) in the last ${rangeDays} days (target ${target}). ${scheduled.missed} scheduled session(s) that train ${m.common} were missed or partly skipped.`)
         : `No working sets recorded for ${m.common} in the last ${rangeDays} days (target ${target} effective sets).`;
+    } else if (status === 'none') {
+      reason = isPlanned
+        ? `${m.common} is in your plan. No scheduled session for it has passed yet, or no training history exists, so it is not marked as neglected.`
+        : `No training records exist for ${m.common}. It is not part of your current plan.`;
     } else if (status === 'below') reason = `${e} effective set(s) in the last ${rangeDays} days is below your target of ${target} (${Math.round((e / target) * 100)}% of target). Last trained: ${lastTxt}.`;
     else if (status === 'onTarget') reason = `${e} effective set(s) in the last ${rangeDays} days meets your target of ${target} (within 85–115% of target). Last trained: ${lastTxt}.`;
     else if (status === 'above') reason = `${e} effective set(s) in the last ${rangeDays} days is above your planned workload of ${target}. This is not automatically overtraining. Check effort, soreness and recovery.`;
@@ -455,6 +530,7 @@ export function buildHeatmap(mode: HeatmapMode, sessions: SessionDoc[], profile:
   };
 }
 export function heatStatusForStat(mode: HeatmapMode, stat: MuscleStat, sessions: SessionDoc[]): HeatStatus | null {
+  if (mode === 'weekly' || mode === 'monthly' || mode === 'neglected') return stat.status;
   return buildHeatmap(mode, sessions, null, null).colors[stat.id] ?? null;
 }
 

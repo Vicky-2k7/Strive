@@ -12,7 +12,7 @@ const SEV_STYLE: Record<CoachItem['severity'], string> = {
 export default function CoachScreen({ go }: { go: Go }) {
   const s = useApp();
   const now = useMemo(() => new Date(), []);
-  const items = useMemo(() => coachRecommendations({ profile: s.profile, program: s.program, sessions: s.sessions, recovery: s.recovery, weights: s.weights, now }), [s.profile, s.program, s.sessions, s.recovery, s.weights, now]);
+  const items = useMemo(() => coachRecommendations({ profile: s.profile, program: s.program, sessions: s.sessions, recovery: s.recovery, weights: s.weights, nutrition: s.nutrition, nutritionTargets: s.nutritionTargets, now }), [s.profile, s.program, s.sessions, s.recovery, s.weights, s.nutrition, s.nutritionTargets, now]);
   const [busy, setBusy] = useState<string | null>(null);
   const pro = hasFeature('adaptive_coach');
 

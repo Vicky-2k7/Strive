@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type {
-  AccessInfo, ActivityItem, AdminOverview, AppUser, BodyWeightLog, Challenge, ChallengeRankRow, Entitlement, LeaderRow, MealPlanResult, Measurement, NotificationItem, NutritionLog,
-  PersonLite, PhotoMeta, Pricing, Profile, Program, RecoveryLog, SessionDoc, UserSettings,
+  AccessInfo, ActivityItem, AdminOverview, AppUser, BodyWeightLog, Challenge, ChallengeRankRow, CustomFood, Entitlement, FoodFavorite, FoodItem, LeaderRow, MealPlanResult, Measurement, NotificationItem, NutritionLog, NutritionTargets,
+  PersonLite, PhotoMeta, Pricing, Profile, Program, Recipe, RecoveryLog, SavedMeal, SessionDoc, UserSettings,
 } from '../types';
 
 export type { AppUser } from '../types';
@@ -18,6 +18,11 @@ export interface AppState {
   measurements: Measurement[];
   photos: PhotoMeta[];
   nutrition: NutritionLog[];
+  customFoods: CustomFood[];
+  recipes: Recipe[];
+  savedMeals: SavedMeal[];
+  nutritionTargets: NutritionTargets | null;
+  foodFavorites: FoodFavorite[];
   recovery: RecoveryLog[];
   friends: PersonLite[];
   incoming: PersonLite[];
@@ -49,7 +54,7 @@ const defaultPricing: Pricing = { currency: 'INR', monthlyInr: 149, yearlyInr: 9
 
 let state: AppState = {
   phase: 'loading', user: null, profile: null, settings: defaultSettings, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [],
-  nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [],
+  nutrition: [], customFoods: [], recipes: [], savedMeals: [], nutritionTargets: null, foodFavorites: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [],
   entitlement: { plan: 'free', active: true }, pricing: defaultPricing, access: null, invite: null, offlineCount: 0, syncing: false, toast: null, error: null, lastNewPRs: [],
 };
 const listeners = new Set<() => void>();
@@ -90,8 +95,8 @@ export async function api<T = Record<string, unknown>>(path: string, method = 'G
 
 function cacheState() {
   try {
-    const { user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite } = state;
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite }));
+    const { user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, customFoods, recipes, savedMeals, nutritionTargets, foodFavorites, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite } = state;
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ user, profile, settings, program, plans, sessions, weights, measurements, photos, nutrition, customFoods, recipes, savedMeals, nutritionTargets, foodFavorites, recovery, friends, incoming, outgoing, blocked, activity, challenges, notifications, entitlement, pricing, access, invite }));
   } catch { /* storage full or blocked */ }
 }
 function readCache(): Partial<AppState> | null {
@@ -124,7 +129,8 @@ function applyBootstrap(data: Record<string, unknown>) {
     user: data.user as AppState['user'], profile: (data.profile as Profile) ?? null, settings: (data.settings as UserSettings) ?? defaultSettings,
     program: (data.program as Program) ?? null, plans: (data.plans as Program[]) ?? [], sessions,
     weights: (data.weights as BodyWeightLog[]) ?? [], measurements: (data.measurements as Measurement[]) ?? [], photos: (data.photos as PhotoMeta[]) ?? [],
-    nutrition: (data.nutrition as NutritionLog[]) ?? [], recovery: (data.recovery as RecoveryLog[]) ?? [],
+    nutrition: (data.nutrition as NutritionLog[]) ?? [], customFoods: (data.customFoods as CustomFood[]) ?? [], recipes: (data.recipes as Recipe[]) ?? [], savedMeals: (data.savedMeals as SavedMeal[]) ?? [],
+    nutritionTargets: (data.nutritionTargets as NutritionTargets | null) ?? null, foodFavorites: (data.foodFavorites as FoodFavorite[]) ?? [], recovery: (data.recovery as RecoveryLog[]) ?? [],
     friends: (data.friends as PersonLite[]) ?? [], incoming: (data.incoming as PersonLite[]) ?? [], outgoing: (data.outgoing as PersonLite[]) ?? [], blocked: (data.blocked as PersonLite[]) ?? [],
     activity: (data.activity as ActivityItem[]) ?? [], challenges: (data.challenges as Challenge[]) ?? [], notifications: (data.notifications as NotificationItem[]) ?? [],
     entitlement: (data.entitlement as Entitlement) ?? { plan: 'free', active: true }, pricing: (data.pricing as Pricing) ?? defaultPricing, access: (data.access as AccessInfo) ?? null, invite: (data.invite as { code: string }) ?? null,
@@ -196,7 +202,7 @@ export async function recoverPassword(email: string, recoveryCode: string, newPa
 export async function signOut() {
   try { await api('/api/auth/logout', 'POST', {}); } catch { /* offline */ }
   try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
-  state = { ...state, phase: 'auth', user: null, profile: null, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [], nutrition: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [], entitlement: { plan: 'free', active: true }, access: null, invite: null, offlineCount: 0 };
+  state = { ...state, phase: 'auth', user: null, profile: null, program: null, plans: [], sessions: [], weights: [], measurements: [], photos: [], nutrition: [], customFoods: [], recipes: [], savedMeals: [], nutritionTargets: null, foodFavorites: [], recovery: [], friends: [], incoming: [], outgoing: [], blocked: [], activity: [], challenges: [], notifications: [], entitlement: { plan: 'free', active: true }, access: null, invite: null, offlineCount: 0 };
   emit();
 }
 export function legacyLocalDataPresent(): boolean {
@@ -288,9 +294,75 @@ export async function addNutrition(date: string, meal: string, items: Record<str
   const res = await api<{ nutrition: NutritionLog[] }>('/api/nutrition', 'POST', { date, meal, items });
   set({ nutrition: res.nutrition });
 }
+export async function updateNutrition(id: string, patch: Record<string, unknown>) {
+  const res = await api<{ nutrition: NutritionLog[] }>(`/api/nutrition/${encodeURIComponent(id)}`, 'PUT', patch);
+  set({ nutrition: res.nutrition });
+}
 export async function deleteNutrition(id: string) {
   await api(`/api/nutrition/${encodeURIComponent(id)}`, 'DELETE');
   set({ nutrition: state.nutrition.filter((n) => n.id !== id) });
+}
+export async function searchFoods(q: string, opts: { category?: string; diet?: string; limit?: number; offset?: number } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (opts.category) params.set('category', opts.category);
+  if (opts.diet) params.set('diet', opts.diet);
+  if (opts.limit) params.set('limit', String(opts.limit));
+  if (opts.offset) params.set('offset', String(opts.offset));
+  return api<{ foods: FoodItem[]; total: number; query: string; attribution: string }>(`/api/food-db/search?${params.toString()}`);
+}
+export async function getFood(id: string) {
+  const res = await api<{ food: FoodItem }>(`/api/food-db/${encodeURIComponent(id)}`);
+  return res.food;
+}
+export async function saveNutritionTargets(targets: NutritionTargets) {
+  const res = await api<{ targets: NutritionTargets }>('/api/nutrition/targets', 'PUT', targets);
+  set({ nutritionTargets: res.targets });
+}
+export async function addFoodFavorite(key: string, name: string) {
+  const res = await api<{ foodFavorites: FoodFavorite[] }>('/api/nutrition/favorites', 'POST', { key, name });
+  set({ foodFavorites: res.foodFavorites });
+}
+export async function removeFoodFavorite(key: string) {
+  const res = await api<{ foodFavorites: FoodFavorite[] }>(`/api/nutrition/favorites/${encodeURIComponent(key)}`, 'DELETE');
+  set({ foodFavorites: res.foodFavorites });
+}
+export async function createCustomFood(input: Record<string, unknown>) {
+  const res = await api<{ customFood: CustomFood }>('/api/custom-foods', 'POST', input);
+  set({ customFoods: [res.customFood, ...state.customFoods] });
+  return res.customFood;
+}
+export async function updateCustomFood(id: string, input: Record<string, unknown>) {
+  const res = await api<{ customFood: CustomFood }>(`/api/custom-foods/${encodeURIComponent(id)}`, 'PUT', input);
+  set({ customFoods: state.customFoods.map((c) => (c.id === id ? res.customFood : c)) });
+  return res.customFood;
+}
+export async function deleteCustomFood(id: string) {
+  await api(`/api/custom-foods/${encodeURIComponent(id)}`, 'DELETE');
+  set({ customFoods: state.customFoods.filter((c) => c.id !== id) });
+}
+export async function createRecipe(input: Record<string, unknown>) {
+  const res = await api<{ recipe: Recipe }>('/api/recipes', 'POST', input);
+  set({ recipes: [res.recipe, ...state.recipes] });
+  return res.recipe;
+}
+export async function updateRecipe(id: string, input: Record<string, unknown>) {
+  const res = await api<{ recipe: Recipe }>(`/api/recipes/${encodeURIComponent(id)}`, 'PUT', input);
+  set({ recipes: state.recipes.map((r) => (r.id === id ? res.recipe : r)) });
+  return res.recipe;
+}
+export async function deleteRecipe(id: string) {
+  await api(`/api/recipes/${encodeURIComponent(id)}`, 'DELETE');
+  set({ recipes: state.recipes.filter((r) => r.id !== id) });
+}
+export async function createSavedMeal(input: Record<string, unknown>) {
+  const res = await api<{ savedMeal: SavedMeal }>('/api/saved-meals', 'POST', input);
+  set({ savedMeals: [res.savedMeal, ...state.savedMeals] });
+  return res.savedMeal;
+}
+export async function deleteSavedMeal(id: string) {
+  await api(`/api/saved-meals/${encodeURIComponent(id)}`, 'DELETE');
+  set({ savedMeals: state.savedMeals.filter((m) => m.id !== id) });
 }
 export async function saveRecovery(entry: Record<string, unknown>) {
   const res = await api<{ recovery: RecoveryLog[] }>('/api/recovery', 'POST', entry);

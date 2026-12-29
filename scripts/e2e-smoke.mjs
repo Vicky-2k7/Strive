@@ -103,7 +103,7 @@ if (onb) {
 const routes = [
   ['home', /Today's workout|Rest & recover/i], ['train', /Workout Planner/i], ['anatomy', /Anatomy/i], ['exercises', /Exercise/i],
   ['exercise/bb_bench_press', /Bench/i], ['progress', /Progress Hub/i], ['strength', /Strength/i], ['physique', /Body & Physique/i],
-  ['muscle-intel', /Muscle/i], ['reports', /Weekly & Monthly Reports/i], ['coach', /Adaptive Coach/i], ['nutrition', /Nutrition & Budget/i],
+  ['muscle-intel', /Muscle/i], ['reports', /Weekly & Monthly Reports/i], ['coach', /Adaptive Coach/i], ['nutrition', /Nutrition/i],
   ['recovery', /Recovery Centre/i], ['gymbro', /Gym Bro/i], ['challenges', /Gym Bro/i], ['academy', /Fitness Academy/i],
   ['profile', /Profile & Settings/i], ['subscription', /STRIVE Pro/i], ['notifications', /Notifications/i],
 ];
@@ -127,8 +127,11 @@ check('Gym Bro invite QR code renders locally', qrClicked === 'ok' && (await eva
 
 // Open Access Mode (launch default): every Pro feature is free, so the meal planner is unlocked.
 await go('nutrition');
+await sleep(500);
 const nut = await bodyText();
-check('open access unlocks the budget meal planner for a new account', !/Unlock with STRIVE Pro/i.test(nut) && /30-day budget meal plan/i.test(nut));
+await click('^Meal plan$');
+await sleep(400);
+check('open access unlocks the meal planner for a new account', !/Unlock with STRIVE Pro/i.test(nut) && /Build my meal plan/i.test(await bodyText()));
 // The owner dashboard route is guarded for normal users.
 await go('admin');
 await sleep(500);

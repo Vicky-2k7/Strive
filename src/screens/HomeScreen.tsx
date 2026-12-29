@@ -20,7 +20,7 @@ export default function HomeScreen({ go }: { go: Go }) {
   const strength = useMemo(() => buildStrength(s.sessions), [s.sessions]);
   const ms = useMemo(() => muscleStats(s.sessions, s.profile, s.program, { now }), [s.sessions, s.profile, s.program, now]);
   const neglected = ms.stats.filter((m) => m.status === 'neglected' && m.planned).sort((a, b) => a.effective - b.effective);
-  const coach = useMemo(() => coachRecommendations({ profile: s.profile, program: s.program, sessions: s.sessions, recovery: s.recovery, weights: s.weights, now }), [s.profile, s.program, s.sessions, s.recovery, s.weights, now]);
+  const coach = useMemo(() => coachRecommendations({ profile: s.profile, program: s.program, sessions: s.sessions, recovery: s.recovery, weights: s.weights, nutrition: s.nutrition, nutritionTargets: s.nutritionTargets, now }), [s.profile, s.program, s.sessions, s.recovery, s.weights, s.nutrition, s.nutritionTargets, now]);
   const wt = weightTrend(s.weights, s.profile, now);
   const food = todayNutritionTotals(s.nutrition, dayKey(now));
   const calTarget = calorieTarget(s.profile); const proTarget = proteinTarget(s.profile);

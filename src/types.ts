@@ -216,7 +216,29 @@ export interface SessionDoc {
 export interface BodyWeightLog { id: string; date: string; weightKg: number; note?: string }
 export interface Measurement { id: string; date: string; chest?: number; waist?: number; hips?: number; arm?: number; thigh?: number; calf?: number; shoulders?: number; notes?: string }
 export interface PhotoMeta { id: string; date: string; label?: string; mime: string }
-export interface NutritionLog { id: string; date: string; meal: string; foodId?: string; name: string; qty: number; calories: number; proteinG: number; carbsG: number; fatG: number; costInr?: number }
+export type MealKey = 'breakfast' | 'lunch' | 'snack' | 'preworkout' | 'postworkout' | 'dinner' | 'other';
+export interface NutritionLog {
+  id: string; date: string; meal: string; foodId?: string; name: string; qty: number; calories: number; proteinG: number; carbsG: number; fatG: number; costInr?: number;
+  servingLabel?: string; servingQty?: number; grams?: number; fiberG?: number | null; sugarG?: number | null; satFatG?: number | null; sodiumMg?: number | null;
+  source?: string; manual?: boolean; macrosKnown?: boolean; mealTime?: string; note?: string;
+}
+export interface FoodServing { label: string; unit: string; grams: number }
+export interface FoodNutrients { kcal: number; proteinG: number; carbsG: number; fatG: number; fiberG?: number | null; sugarG?: number | null; satFatG?: number | null; sodiumMg?: number | null }
+export interface FoodItem {
+  id: string; name: string; category: string; brand?: string; veg: boolean; vegan: boolean; egg?: boolean;
+  servings: FoodServing[]; per100: FoodNutrients; pricePer100g: number; tags: string[]; source: string;
+  custom?: boolean; createdAt?: string;
+}
+export interface CustomFood {
+  id: string; name: string; brand?: string; category: string; servingLabel: string; servingGrams: number; per100: FoodNutrients; createdAt?: string;
+}
+export interface RecipeIngredient {
+  foodId?: string; name: string; qty: number; unit: string; grams: number; calories: number; proteinG: number; carbsG: number; fatG: number; fiberG?: number | null; sugarG?: number | null; satFatG?: number | null; sodiumMg?: number | null;
+}
+export interface Recipe { id: string; name: string; servings: number; ingredients: RecipeIngredient[]; createdAt?: string; updatedAt?: string }
+export interface SavedMeal { id: string; name: string; meal: string; items: Partial<NutritionLog>[]; createdAt?: string }
+export interface NutritionTargets { calories?: number | null; proteinG?: number | null; carbsG?: number | null; fatG?: number | null; fiberG?: number | null; waterMl?: number | null }
+export interface FoodFavorite { key: string; name: string }
 export interface RecoveryLog { id: string; date: string; sleepHours?: number; sleepQuality?: number; soreness?: number; fatigue?: number; notes?: string }
 
 export interface AppUser { id: string; email: string | null; username: string; name: string; isGuest: boolean; isOwner?: boolean; createdAt?: string }
@@ -259,16 +281,24 @@ export interface AdminOverview {
 }
 export interface LeaderRow { id: string; username: string; name: string; isMe: boolean; score: number; workouts: number; expected: number; consistencyPct: number; improvementPct: number; coveragePct: number }
 
+export interface MealPlanItem { name: string; qty: number; unit: string; grams: number; calories: number; proteinG: number; carbsG: number; fatG: number; costInr: number; label?: string }
+export interface MealPlanMeal { slot: MealKey | string; provided: boolean; note?: string; items: MealPlanItem[]; calories: number; proteinG: number; costInr: number }
+export interface MealPlanDay { day: number; meals: MealPlanMeal[] }
 export interface MealPlanResult {
   days: number;
   dailyBudgetInr: number;
   monthlyBudgetInr: number;
-  targets: { calories: number; proteinG: number; carbsG: number; fatG: number };
-  coverage: { proteinG: number; calories: number };
+  targets: { calories: number; proteinG: number; carbsG: number; fatG: number; fiberG?: number; waterMl?: number | null };
+  coverage: { proteinG: number; calories: number; carbsG?: number; fatG?: number };
   shortfall: { proteinGapG: number; note: string } | null;
-  items: { id: string; name: string; unit: string; qtyPerDay: number; proteinG: number; calories: number; costPerDay: number; monthlyCost: number; veg: boolean }[];
+  items: { id: string; name: string; unit: string; qtyPerDay: number; proteinG: number; calories: number; costPerDay: number; monthlyCost: number; veg: boolean; category?: string }[];
   monthlyCost: number;
   withinBudget: boolean;
   mealIdeas: string[];
   note: string;
+  estimates?: { bmr: number | null; tdee: number | null; completeProfile: boolean };
+  diet?: string; hostelMeals?: boolean; mealsProvided?: string[]; cooking?: string;
+  schedule?: MealPlanDay[];
+  groceryList?: { name: string; qty: number; unit: string; weeklyGrams: number; weeklyCostInr: number; category?: string }[];
+  swaps?: { from: string; to: string; nutritionNote: string; estimatedCostNote: string }[];
 }

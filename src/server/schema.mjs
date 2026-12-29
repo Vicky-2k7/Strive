@@ -319,6 +319,102 @@ export const MIGRATIONS = [
       )`,
     ],
   },
+  {
+    version: 3,
+    statements: [
+      // Food composition database (USDA FoodData Central + curated Indian/supplement estimates).
+      `CREATE TABLE IF NOT EXISTS food_items (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL,
+        brand TEXT,
+        veg INTEGER NOT NULL DEFAULT 1,
+        vegan INTEGER NOT NULL DEFAULT 0,
+        egg INTEGER NOT NULL DEFAULT 0,
+        servings TEXT NOT NULL DEFAULT '[]',
+        kcal REAL NOT NULL DEFAULT 0,
+        protein_g REAL NOT NULL DEFAULT 0,
+        carbs_g REAL NOT NULL DEFAULT 0,
+        fat_g REAL NOT NULL DEFAULT 0,
+        fiber_g REAL,
+        sugar_g REAL,
+        sat_fat_g REAL,
+        sodium_mg REAL,
+        price_per_100g REAL NOT NULL DEFAULT 0,
+        tags TEXT NOT NULL DEFAULT '[]',
+        source TEXT NOT NULL DEFAULT ''
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_food_items_name ON food_items(name)`,
+      `CREATE INDEX IF NOT EXISTS idx_food_items_category ON food_items(category)`,
+      // Richer food diary entries. Each logged row freezes its nutrient snapshot so later database updates
+      // never change historical nutrition records.
+      `ALTER TABLE nutrition_logs ADD COLUMN serving_label TEXT`,
+      `ALTER TABLE nutrition_logs ADD COLUMN serving_qty REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN grams REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN fiber_g REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN sugar_g REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN sat_fat_g REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN sodium_mg REAL`,
+      `ALTER TABLE nutrition_logs ADD COLUMN entry_source TEXT`,
+      `ALTER TABLE nutrition_logs ADD COLUMN manual INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE nutrition_logs ADD COLUMN macros_known INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE nutrition_logs ADD COLUMN meal_time TEXT`,
+      `ALTER TABLE nutrition_logs ADD COLUMN note TEXT`,
+      `CREATE TABLE IF NOT EXISTS custom_foods (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        brand TEXT,
+        category TEXT NOT NULL DEFAULT 'custom',
+        serving_label TEXT NOT NULL DEFAULT 'serving',
+        serving_grams REAL NOT NULL DEFAULT 100,
+        kcal REAL NOT NULL DEFAULT 0,
+        protein_g REAL NOT NULL DEFAULT 0,
+        carbs_g REAL NOT NULL DEFAULT 0,
+        fat_g REAL NOT NULL DEFAULT 0,
+        fiber_g REAL,
+        sugar_g REAL,
+        sat_fat_g REAL,
+        sodium_mg REAL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS recipes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        servings REAL NOT NULL DEFAULT 1,
+        ingredients TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS saved_meals (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        meal TEXT NOT NULL DEFAULT 'breakfast',
+        items TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS nutrition_targets (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS food_favorites (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        food_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, food_key)
+      )`,
+      `CREATE TABLE IF NOT EXISTS meal_plans (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        data TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 const schemaReady = new WeakMap();
@@ -377,6 +473,20 @@ async function run(env) {
     seedStmts.push(db.prepare("INSERT INTO app_config (key, value) VALUES ('seed_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SEED_VERSION)));
     const CHUNK = 150;
     for (let i = 0; i < seedStmts.length; i += CHUNK) await runBatch(seedStmts.slice(i, i + CHUNK));
+  }
+  // Seed the food composition database. Versioned separately so a food data update does not re-seed workouts.
+  const FOOD_DB_VERSION = '2';
+  const foodSeeded = await db.prepare("SELECT value FROM app_config WHERE key = 'food_db_version'").first();
+  if (!foodSeeded || Number(foodSeeded.value) < Number(FOOD_DB_VERSION)) {
+    const { FOOD_DB } = await import('./foods.mjs');
+    const stmts = [db.prepare('DELETE FROM food_items')];
+    for (const f of FOOD_DB) {
+      stmts.push(db.prepare('INSERT OR REPLACE INTO food_items (id, name, category, brand, veg, vegan, egg, servings, kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sat_fat_g, sodium_mg, price_per_100g, tags, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(f.id, f.name, f.category, f.brand ?? null, f.veg ? 1 : 0, f.vegan ? 1 : 0, f.egg ? 1 : 0, JSON.stringify(f.servings ?? []), f.per100.kcal, f.per100.proteinG, f.per100.carbsG, f.per100.fatG, f.per100.fiberG ?? null, f.per100.sugarG ?? null, f.per100.satFatG ?? null, f.per100.sodiumMg ?? null, f.pricePer100g ?? 0, JSON.stringify(f.tags ?? []), f.source ?? ''));
+    }
+    stmts.push(db.prepare("INSERT INTO app_config (key, value) VALUES ('food_db_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(FOOD_DB_VERSION));
+    const CHUNK = 120;
+    for (let i = 0; i < stmts.length; i += CHUNK) await runBatch(stmts.slice(i, i + CHUNK));
   }
   // Default launch configuration: Open Access Mode, no monetization, no ads.
   // INSERT OR IGNORE keeps every change made from the owner dashboard.

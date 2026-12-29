@@ -3,7 +3,7 @@
 ## What is deployed
 
 - Public site: https://strive-q281ak.freebuff.site (Freebuff Sites; Cloudflare Worker + static assets + D1 binding `DB`).
-- Manifest: `deploy.json` lists `worker.mjs`, `src/server/api.mjs`, `schema.mjs`, `seed.mjs`, `clientdata.mjs` and `assetsDirectory: "dist-deploy"` with SPA fallback.
+- Manifest: `deploy.json` lists `worker.mjs`, `src/server/api.mjs`, `schema.mjs`, `seed.mjs`, `foods.mjs`, `nutrition.mjs`, `clientdata.mjs` and `assetsDirectory: "dist-deploy"` with SPA fallback.
 
 ## Build the hosted folder
 
@@ -31,7 +31,9 @@ Set these in the hosting panel (Freebuff Sites → project → Settings → Secr
 | Payment provider keys | Only before enabling paid plans | Currently checkout returns 503; keep Freemium mode off until a provider and verified webhook exist |
 | FCM / APNs keys | Only for native push | Not needed by the web app |
 
-Database binding: D1 database named `DB`. The schema, migrations and seed data (149 exercises, muscles, foods, default Open Access config) are created automatically on the first API request. No manual migration step is needed. Existing account data is preserved when new code is deployed because every migration is additive.
+Database binding: D1 database named `DB`. The schema, migrations and seed data (149 exercises, 55 muscles, 24 legacy budget foods, 1,937 food-database rows, default Open Access config) are created automatically on the first API request. No manual migration step is needed. Existing account data is preserved when new code is deployed because every migration is additive. Migration v3 adds the food database, custom foods, recipes, saved meals, targets, favourites and the `macros_known` column on `nutrition_logs`; old entries keep their history and are treated as macros known.
+
+Food database rebuild: `scripts/build-food-db.mjs` reads the downloaded USDA FoodData Central SR Legacy and Survey Foods JSON files plus the curated estimate list and writes `src/data/foodsSeed.json`, `src/server/foods.mjs` and the SQL seed part of `src/server/schema.mjs`. The generated files are committed, so a normal build does not need the USDA downloads.
 
 ## Deploy
 
@@ -44,6 +46,7 @@ After deploy, verify:
 
 ```bash
 curl https://strive-q281ak.freebuff.site/api/health          # expect {"ok":true,"db":true,"exercises":149}
+curl "https://strive-q281ak.freebuff.site/api/food-db/search?q=paneer&limit=1"   # expect foods[] and total
 curl https://strive-q281ak.freebuff.site/api/access          # expect access.mode "open"
 curl -s -X POST https://strive-q281ak.freebuff.site/api/auth/guest
 curl -s -X POST https://strive-q281ak.freebuff.site/api/subscription/checkout -H 'content-type: application/json' -d '{"plan":"monthly"}'

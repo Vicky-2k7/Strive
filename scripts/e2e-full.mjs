@@ -217,8 +217,11 @@ try {
     homeStartOk = (await evaluate(`(() => { const b=[...document.querySelectorAll('main button')].find(x=>/exercises/i.test(x.textContent||'')); if(!b) return false; b.click(); return true; })()`)) === true;
     await sleep(900);
     body = await bodyText();
+    homeStartOk = homeStartOk && /Finish/i.test(body);
+  } else {
+    // A training day opens today's routine directly.
+    homeStartOk = /Finish/i.test(body);
   }
-  homeStartOk = homeStartOk && /Finish/i.test(body);
   // Leave the draft and return to the planner.
   if (/Discard draft/i.test(body)) {
     await click('Discard draft');
@@ -226,7 +229,8 @@ try {
   } else {
     await go('train');
   }
-  check('home Start workout opens a routine session', homeStartOk && await noCrash());
+  const homeDbg = /Choose a workout from your plan/i.test(body) ? 'picker' : /Finish/i.test(body) ? 'session' : 'other:' + (await hash()) + ':' + body.slice(body.indexOf('@') + 1, body.indexOf('@') + 140).replace(/\n/g, ' ');
+  check('home Start workout opens a routine session', homeStartOk && await noCrash(), homeStartOk ? '' : homeDbg);
 
   // ---------------- Train: edit, replace, move, add, rebuild ----------------
   await go('train');
@@ -373,7 +377,7 @@ try {
   await go('anatomy');
   await sleep(3500);
   const anatomyLoaded = await waitForText(/Select a muscle on the model/i, 4000) && (await evaluate(`!!document.querySelector('canvas')`)) === true;
-  for (const label of ['Muscles', 'Skeleton', 'X-ray', 'Isolate', 'Joints', 'Combined']) { await click(`^${label}$`); await sleep(150); }
+  const simpleModes = await evaluate(`(() => { const labels=['Muscles','Skeleton','X-ray','Isolate','Joints','Combined']; return labels.filter(l => [...document.querySelectorAll('main button')].some(x => new RegExp('^'+l+'$','i').test((x.textContent||'').trim()))).length; })()`);
   await click('^Deep layer$');
   await click('^Natural colours$');
   await click('^Turntable$');
@@ -396,7 +400,7 @@ try {
   const musclePanel = await waitForText(/Origin:/i, 3000);
   await click('Muscle intelligence');
   await sleep(600);
-  const anatomyOk = anatomyLoaded && zoomIn === 'ok' && zoomOut === 'ok' && reset === 'ok' && (fs === 'ok' || fs === 'notfound') && heatBtns >= 4 && musclePanel && (await hash()).includes('muscle-intel');
+  const anatomyOk = anatomyLoaded && simpleModes === 0 && zoomIn === 'ok' && zoomOut === 'ok' && reset === 'ok' && (fs === 'ok' || fs === 'notfound') && heatBtns >= 4 && musclePanel && (await hash()).includes('muscle-intel');
   check('anatomy modes, layers, presets, zoom, heatmaps, search and muscle links work', anatomyOk && await noCrash(), `loaded=${anatomyLoaded} zoom=${zoomIn}/${zoomOut} reset=${reset} fs=${fs} heat=${heatBtns} search=${searchPick}`);
 
   // ---------------- Exercise library and detail ----------------
@@ -526,21 +530,37 @@ try {
   const coachAcademy = (await hash()).includes('academy');
   check('adaptive coach recommendations, plan action and links work', coachShown && (coachAction === 'ok' || coachAction === 'noaction') && (coachAction === 'noaction' || coachToast) && coachLinks === 'ok' && coachReport && coachPlanner && coachAcademy, `action=${coachAction} toast=${coachToast}`);
 
-  // Nutrition.
+  // Nutrition: search the food database, log to a meal category, edit the entry, then build the meal plan.
   await go('nutrition');
+  await waitForText(/Add food/i, 5000);
+  await sleep(400);
+  const nutBody = (await bodyText()).toLowerCase();
+  const nutShown = nutBody.includes('breakfast') && nutBody.includes('pre-workout') && nutBody.includes('dinner');
+  const addFood = await click('^\\+ Add food$');
   await sleep(500);
-  const nutShown = await waitForText(/Nutrition & Budget/i, 3000);
-  const addFood = await click('^Add to Breakfast$');
-  await sleep(800);
-  const foodAdded = await waitForText(/Breakfast/i, 1000) && /New|egg|Egg|Poha|Oats|Banana|Chicken/i.test(await bodyText());
-  const removeFood = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/^Remove$/i.test((x.textContent||'').trim())); if(!b) return 'nobtn'; b.click(); return 'ok'; })()`);
+  await fill('input[aria-label="Search foods"]', 'paneer');
+  await sleep(1200);
+  const resultClick = await clickIn('[role="dialog"]', 'Paneer|Cheese|paneer');
   await sleep(500);
-  await fillField('Monthly food budget', '2000');
-  await click('^Yes$'); await sleep(150); await click('^No$'); await sleep(150);
+  const detailShown = await waitForText(/this portion/i, 2500);
+  const addToCart = await click('^Add to meal list$');
+  await sleep(400);
+  const addToMeal = await evaluate(`(() => { const d=document.querySelector('[role="dialog"]'); if(!d) return 'nodialog'; const b=[...d.querySelectorAll('button')].find(x=>/Add 1 item\\(s\\) to Breakfast/i.test((x.textContent||'').trim())); if(!b) return 'notfound'; b.click(); return 'ok'; })()`);
+  await sleep(1200);
+  const foodAdded = await waitForText(/Protein|kcal/i, 3000) && await evaluate(`(() => { const h=[...document.querySelectorAll('h2')].find(x=>x.textContent.trim()==='Breakfast'); if(!h) return false; const card=h.closest('div').parentElement; return /kcal/.test(card.innerText) && !/Nothing logged yet/.test(card.innerText); })()`) === true;
+  await sleep(400);
+  const openEntry = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/Edit$/.test(x.textContent||'') && /kcal/i.test(x.textContent||'')); if(!b) return 'notfound'; b.click(); return 'ok'; })()`);
+  await sleep(400);
+  const editCal = await fill('input[aria-label="Entry calories"]', '333').catch(() => 'missing');
+  const saveEntry = await click('^Save changes$');
+  await sleep(600);
+  const entryUpdated = /333 kcal/.test(await bodyText());
+  const planTab = await click('^Meal plan$');
+  await sleep(500);
   const restriction = await click('^No nuts$'); await sleep(200);
   await click('^Build my meal plan$');
-  const planBuilt = await waitForText(/Daily budget/i, 8000);
-  check('nutrition food add/remove and 30-day budget meal plan work', nutShown && addFood === 'ok' && foodAdded && removeFood === 'ok' && restriction === 'ok' && planBuilt && await noCrash(), `add=${addFood} remove=${removeFood} plan=${planBuilt}`);
+  const planBuilt = await waitForText(/Daily budget/i, 10000) && /Weekly grocery list/i.test(await bodyText()) && /7-day menu/i.test(await bodyText());
+  check('nutrition search/log/edit and meal plan work', nutShown && addFood === 'ok' && resultClick === 'ok' && detailShown && addToCart === 'ok' && addToMeal === 'ok' && foodAdded && openEntry === 'ok' && entryUpdated && planTab === 'ok' && restriction === 'ok' && planBuilt && await noCrash(), `shown=${nutShown} detail=${detailShown} added=${foodAdded} tab=${planTab} edit=${openEntry}/${editCal}/${saveEntry} updated=${entryUpdated} plan=${planBuilt} restriction=${restriction} crash=${await noCrash()}`);
 
   // Recovery.
   await go('recovery');
