@@ -49,7 +49,7 @@ export default function ExerciseLibraryScreen({ go }: { go: Go }) {
       <Card>
         <div className="flex items-center gap-2 rounded-xl border border-line bg-carbon px-3">
           <Icon name="search" size={16} className="text-steel" />
-          <input className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-steel" placeholder="Search exercise, e.g. bench press, squat, curl" value={q} onChange={(e) => { setQ(e.target.value); setLimit(24); }} aria-label="Search exercises" />
+          <input className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-steel" placeholder="Search exercise" value={q} onChange={(e) => { setQ(e.target.value); setLimit(24); }} aria-label="Search exercises" />
           {q && <button aria-label="Clear search" onClick={() => setQ('')} className="text-steel"><Icon name="x" size={15} /></button>}
         </div>
         <p className="mb-1.5 mt-3 text-[10px] font-bold uppercase tracking-wider text-steel">Muscle</p>

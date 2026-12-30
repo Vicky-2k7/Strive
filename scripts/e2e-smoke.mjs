@@ -153,7 +153,9 @@ if (startBtn === 'ok') {
   check('finish sheet opens', finishSheet);
   if (finishSheet) {
     await click('Save workout');
-    await sleep(2000);
+    // Wait for the save to finish (it can take longer on the live site).
+    await waitForText(/Back to dashboard|Workout saved/i, 15000);
+    await sleep(400);
     const after = await bodyText();
     check('workout saved and confirmation shown', /saved|synced|dashboard|PR|record/i.test(after), (after.match(/[^\n]*saved[^\n]*/i)?.[0] ?? '').slice(0, 80));
   }

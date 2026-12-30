@@ -115,14 +115,17 @@ check('signed-in dashboard loads', home && await noCrash());
 // A. Anatomy: simple mode only, search, muscle detail, heatmap legend.
 await go('anatomy');
 await sleep(3000);
-const anatomyLoaded = await waitForText(/Select a muscle on the model/i, 6000) && (await evaluate(`!!document.querySelector('canvas')`)) === true;
+const anatomyText = await waitForText(/Select a muscle on the model/i, 8000);
+let anatomyCanvas = false;
+for (let i = 0; i < 30 && !anatomyCanvas; i += 1) { anatomyCanvas = (await evaluate(`!!document.querySelector('canvas')`)) === true; if (!anatomyCanvas) await sleep(500); }
+const anatomyLoaded = anatomyText && anatomyCanvas;
 const oldModes = await evaluate(`(() => { const labels=['Muscles','Skeleton','X-ray','Isolate','Joints','Combined']; return labels.filter(l => [...document.querySelectorAll('main button')].some(x => new RegExp('^'+l.replace('-','\\\\-')+'$','i').test((x.textContent||'').trim()))); })()`);
 await evaluate(`(() => { const i=document.querySelector('input[aria-label="Search muscles"]'); if(!i) return 'missing'; const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(i,'Chest'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()`);
 await sleep(500);
 const pick = await clickIn('main', 'Chest muscle');
 await sleep(700);
 const detail = await waitForText(/Origin:/i, 3000);
-check('anatomy has simple controls only and shows muscle detail', anatomyLoaded && Array.isArray(oldModes) && oldModes.length === 0 && pick === 'ok' && detail && await noCrash(), `modes=${JSON.stringify(oldModes)} pick=${pick}`);
+check('anatomy has simple controls only and shows muscle detail', anatomyLoaded && Array.isArray(oldModes) && oldModes.length === 0 && pick === 'ok' && detail && await noCrash(), `text=${anatomyText} canvas=${anatomyCanvas} modes=${JSON.stringify(oldModes)} pick=${pick} detail=${detail}`);
 
 // B. Planner: generated plan shows no unknown exercise warnings and save history edit opens.
 await go('train');

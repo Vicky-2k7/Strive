@@ -224,10 +224,30 @@ export async function saveProfile(patch: Partial<Profile>) {
   const res = await api<{ profile: Profile }>('/api/profile', 'PUT', { ...(state.profile ?? {}), ...patch });
   set({ profile: res.profile });
 }
-export async function saveSettings(patch: Partial<UserSettings>) {
-  const res = await api<{ settings: UserSettings }>('/api/settings', 'PUT', patch);
-  set({ settings: res.settings });
-  applyTheme(res.settings.theme);
+let settingsSeq = 0;
+let settingsChain: Promise<unknown> = Promise.resolve();
+export function saveSettings(patch: Partial<UserSettings>): Promise<void> {
+  // Apply at once so quick toggles (for example the theme button) never read old state.
+  // Send saves one at a time so the server ends with the latest choice.
+  const seq = ++settingsSeq;
+  const prev = state.settings;
+  const optimistic = { ...prev, ...patch };
+  set({ settings: optimistic });
+  applyTheme(optimistic.theme);
+  const send = () => api<{ settings: UserSettings }>('/api/settings', 'PUT', patch);
+  const p = settingsChain.then(send, send).then((res) => {
+    if (seq === settingsSeq) { set({ settings: res.settings }); applyTheme(res.settings.theme); }
+  }).catch((err) => {
+    if (seq === settingsSeq) {
+      const rolled = { ...state.settings } as Record<string, unknown>;
+      for (const key of Object.keys(patch)) rolled[key] = (prev as unknown as Record<string, unknown>)[key];
+      set({ settings: rolled as unknown as UserSettings });
+      applyTheme((rolled as unknown as UserSettings).theme);
+    }
+    throw err;
+  });
+  settingsChain = p.catch(() => undefined);
+  return p;
 }
 export function applyTheme(theme: 'dark' | 'light') {
   document.documentElement.dataset.theme = theme;

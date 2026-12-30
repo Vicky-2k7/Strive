@@ -320,7 +320,7 @@ try {
     await click('^Finish workout$');
     await sleep(400);
     await click('Save workout');
-    const saved = await waitForText(/Workout saved/i, 8000);
+    const saved = await waitForText(/Workout saved/i, 20000);
     check('live workout set entry, rest timer, sets, replace, skip/resume, add, notes and save work', mark === 'ok' && rest && plus === 'ok' && addSet === 'ok' && removeSet === 'ok' && replaceSheet && altClicked === 'ok' && replaced2 && skipSheet && skipClicked === 'ok' && resumed === 'ok' && markAgain === 'ok' && addEx === 'ok' && addExSheet && addExClicked === 'ok' && nextBtn === 'ok' && prevBtn === 'ok' && finishSheet && saved, `mark=${mark} rest=${rest} plus=${plus} addSet=${addSet} remove=${removeSet} replace=${altClicked}/${replaced2} skip=${skipClicked} resume=${resumed} markAgain=${markAgain} addEx=${addExClicked} nextPrev=${nextBtn}/${prevBtn} sheet=${finishSheet} saved=${saved}`);
   } else {
     check('live workout controls', false, 'session did not open');
@@ -375,8 +375,11 @@ try {
 
   // ---------------- Anatomy controls ----------------
   await go('anatomy');
-  await sleep(3500);
-  const anatomyLoaded = await waitForText(/Select a muscle on the model/i, 4000) && (await evaluate(`!!document.querySelector('canvas')`)) === true;
+  const anatomyTextOk = await waitForText(/Select a muscle on the model/i, 8000);
+  let anatomyCanvas = false;
+  for (let i = 0; i < 30 && !anatomyCanvas; i += 1) { anatomyCanvas = (await evaluate(`!!document.querySelector('canvas')`)) === true; if (!anatomyCanvas) await sleep(500); }
+  await sleep(400);
+  const anatomyLoaded = anatomyTextOk && anatomyCanvas;
   const simpleModes = await evaluate(`(() => { const labels=['Muscles','Skeleton','X-ray','Isolate','Joints','Combined']; return labels.filter(l => [...document.querySelectorAll('main button')].some(x => new RegExp('^'+l+'$','i').test((x.textContent||'').trim()))).length; })()`);
   await click('^Deep layer$');
   await click('^Natural colours$');
@@ -553,8 +556,7 @@ try {
   await sleep(400);
   const editCal = await fill('input[aria-label="Entry calories"]', '333').catch(() => 'missing');
   const saveEntry = await click('^Save changes$');
-  await sleep(600);
-  const entryUpdated = /333 kcal/.test(await bodyText());
+  const entryUpdated = await waitForText(/333 kcal/i, 8000);
   const planTab = await click('^Meal plan$');
   await sleep(500);
   const restriction = await click('^No nuts$'); await sleep(200);
@@ -658,7 +660,7 @@ try {
   const fbDone = await waitForText(/Thank you\. Your feedback was sent/i, 5000);
   await click('Send more feedback'); await sleep(200);
   const profOk = profShown && editName === 'ok' && discard === 'ok' && discardWorked && saveProf === 'ok' && savedProf && unitsImp === 'ok' && unitsMet === 'ok' && themeSwitch === 'ok' && themeBack === 'ok' && toggleSwitch !== 'noswitch' && toggleBack === 'ok' && exportBtn === 'ok' && exportToast && feedback === 'ok' && fbDone;
-  check('profile edit/save/discard, units, theme, switches, export and feedback work', profOk && await noCrash(), `name=${editName} discard=${discardWorked} save=${savedProf} export=${exportToast} feedback=${fbDone}`);
+  check('profile edit/save/discard, units, theme, switches, export and feedback work', profOk && await noCrash(), `name=${editName} discard=${discard} / ${discardWorked} save=${saveProf}/${savedProf} shown=${profShown} units=${unitsImp}/${unitsMet} theme=${themeSwitch}/${themeBack} toggle=${toggleSwitch}/${toggleBack} exportBtn=${exportBtn} export=${exportToast} feedback=${feedback}/${fbDone}`);
 
   // ---------------- Sign out, reset password with recovery code, sign in again ----------------
   await click('Sign out');
