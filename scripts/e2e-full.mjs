@@ -247,18 +247,26 @@ try {
   await sleep(300);
   await clickAria('Move up');
   await sleep(300);
-  await click('^Add exercise$');
+  // Wait for the auto-save to finish so the busy Add button is enabled again.
+  let addClicked = 'notfound';
+  for (let i = 0; i < 40 && addClicked !== 'ok'; i += 1) {
+    addClicked = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/^Add exercise$/i.test((x.textContent||'').trim())); if(!b) return 'notfound'; if(b.disabled) return 'disabled'; b.click(); return 'ok'; })()`);
+    if (addClicked !== 'ok') await sleep(250);
+  }
   await sleep(400);
   const addSheet = await waitForText(/Add exercise to/i, 3000);
-  await evaluate(`(() => { const d=document.querySelector('[role="dialog"]'); if(!d) return 'nodialog'; const b=[...d.querySelectorAll('button')].find(x=>/setsReps|sets ×|reps|·/i.test(x.textContent||'') && !/Close|Chest|Back|Shoulders|Biceps|Triceps|Quadriceps|Hamstrings|Glutes|Core/i.test((x.textContent||'').trim())); if(!b) return 'nobtn'; b.click(); return 'ok'; })()`);
-  await sleep(700);
+  const addPick = await evaluate(`(() => { const d=document.querySelector('[role="dialog"]'); if(!d) return 'nodialog'; const b=[...d.querySelectorAll('button')].find(x=>/setsReps|sets ×|reps|·/i.test(x.textContent||'') && !/Close|Chest|Back|Shoulders|Biceps|Triceps|Quadriceps|Hamstrings|Glutes|Core/i.test((x.textContent||'').trim())); if(!b) return 'nobtn'; b.click(); return 'ok'; })()`);
   const added = await toastSeen(/added\./i);
   await click('^Close$');
   await sleep(200);
-  await click('Rebuild plan');
-  await sleep(1500);
+  let rebuildClicked = 'notfound';
+  for (let i = 0; i < 40 && rebuildClicked !== 'ok'; i += 1) {
+    rebuildClicked = await evaluate(`(() => { const b=[...document.querySelectorAll('button')].find(x=>/^Rebuild plan$/i.test((x.textContent||'').trim())); if(!b) return 'notfound'; if(b.disabled) return 'disabled'; b.click(); return 'ok'; })()`);
+    if (rebuildClicked !== 'ok') await sleep(250);
+  }
+  await sleep(1200);
   const rebuilt = await toastSeen(/plan generated|New .*day plan/i);
-  check('planner edit, sets/reps, replace, move, add exercise and rebuild work', editOpen && replaced === 'ok' && replaceToast && addSheet && added && rebuilt, `edit=${editOpen} replace=${replaceToast} add=${added} rebuild=${rebuilt}`);
+  check('planner edit, sets/reps, replace, move, add exercise and rebuild work', editOpen && replaced === 'ok' && replaceToast && addSheet && added && rebuilt, `edit=${editOpen} replace=${replaceToast} addClick=${addClicked} addSheet=${addSheet} addPick=${addPick} add=${added} rebuild=${rebuildClicked}/${rebuilt}`);
 
   // ---------------- Live workout ----------------
   await go('train');

@@ -117,7 +117,7 @@ await go('anatomy');
 await sleep(3000);
 const anatomyText = await waitForText(/Select a muscle on the model/i, 8000);
 let anatomyCanvas = false;
-for (let i = 0; i < 30 && !anatomyCanvas; i += 1) { anatomyCanvas = (await evaluate(`!!document.querySelector('canvas')`)) === true; if (!anatomyCanvas) await sleep(500); }
+for (let i = 0; i < 60 && !anatomyCanvas; i += 1) { anatomyCanvas = (await evaluate(`!!document.querySelector('canvas')`)) === true; if (!anatomyCanvas) await sleep(500); }
 const anatomyLoaded = anatomyText && anatomyCanvas;
 const oldModes = await evaluate(`(() => { const labels=['Muscles','Skeleton','X-ray','Isolate','Joints','Combined']; return labels.filter(l => [...document.querySelectorAll('main button')].some(x => new RegExp('^'+l.replace('-','\\\\-')+'$','i').test((x.textContent||'').trim()))); })()`);
 await evaluate(`(() => { const i=document.querySelector('input[aria-label="Search muscles"]'); if(!i) return 'missing'; const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; set.call(i,'Chest'); i.dispatchEvent(new Event('input',{bubbles:true})); return 'ok'; })()`);
@@ -174,42 +174,64 @@ const breakfastLogged = await evaluate(`(() => { const cards=[...document.queryS
 check('nutrition diary has seven categories and food search/log/favourite works', categories && addFood === 'ok' && /kcal|protein|Paneer|Cheese/i.test(searchResults) && resultClick === 'ok' && detailShown && addToCart === 'ok' && addToMeal === 'ok' && breakfastLogged && await noCrash(), `search=${resultClick} fav=${starOk} add=${addToMeal}`);
 
 // E. Manual calorie-only entry: macros unknown, calories added.
-const addFood2 = await click('^\\+ Add food$');
-await sleep(500);
-await clickIn('[role="dialog"]', '^Manual calories / custom entry$');
-await sleep(400);
+// Live latency: wait for each step to appear instead of a fixed sleep.
+async function clickWhenReady(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  let res = 'notfound';
+  while (Date.now() < end) {
+    res = await fn();
+    if (res === 'ok') return res;
+    await sleep(250);
+  }
+  return res;
+}
+const addFood2 = await clickWhenReady(() => click('^\\+ Add food$'));
+await waitForText(/Search foods/i, 8000);
+const manualTab = await clickWhenReady(() => clickIn('[role="dialog"]', '^Manual calories / custom entry$'));
+// Wait for the manual form inputs to render, not just the tab label.
+await clickWhenReady(async () => (await evaluate(`!!document.querySelector('[role="dialog"] input[aria-label="Manual name"]')`)) === true ? 'ok' : 'waiting', 8000);
 await fillAria('Manual name', 'Hostel thali');
 await fillAria('Manual calories', '520');
-const manualAdd = await clickIn('[role="dialog"]', '^Add to meal list$');
-await sleep(400);
-const manualConfirm = await clickIn('[role="dialog"]', 'Add 1 item\\(s\\) to Breakfast');
-await sleep(900);
-const bodyAfterManual = await bodyText();
-const manualLogged = /Hostel thali/.test(bodyAfterManual) && /macros not set/.test(bodyAfterManual) && /manual/.test(bodyAfterManual);
-check('manual calorie-only entry logs without invented macros', addFood2 === 'ok' && manualAdd === 'ok' && manualConfirm === 'ok' && manualLogged && await noCrash(), `manual=${manualAdd}/${manualConfirm}`);
+const manualAdd = await clickWhenReady(() => clickIn('[role="dialog"]', '^Add to meal list$'));
+const manualConfirm = await clickWhenReady(() => clickIn('[role="dialog"]', 'Add 1 item\\(s\\) to Breakfast'));
+// Wait for the save and refresh; live latency can be more than one second.
+// Wait until the sheet is closed and the saved item is in the diary.
+// CSS uppercase makes innerText uppercase, so match case-insensitively.
+let bodyAfterManual = '';
+for (let i = 0; i < 50; i += 1) {
+  bodyAfterManual = await bodyText();
+  const dialogOpen = await evaluate(`!!document.querySelector('[role="dialog"]')`);
+  if (!dialogOpen && /Hostel thali/i.test(bodyAfterManual) && /macros not set/i.test(bodyAfterManual)) break;
+  await sleep(250);
+}
+const manualLogged = /Hostel thali/i.test(bodyAfterManual) && /macros not set/i.test(bodyAfterManual) && /manual/i.test(bodyAfterManual);
+check('manual calorie-only entry logs without invented macros', addFood2 === 'ok' && manualTab === 'ok' && manualAdd === 'ok' && manualConfirm === 'ok' && manualLogged && await noCrash(), `add=${addFood2} tab=${manualTab} manual=${manualAdd}/${manualConfirm} logged=${manualLogged} name=${/Hostel thali/i.test(bodyAfterManual)} macros=${/macros not set/i.test(bodyAfterManual)} manualWord=${/manual/i.test(bodyAfterManual)}`);
 
 // F. Targets sheet: manual override saved.
-await click('^Edit targets$');
-await sleep(400);
+const editTargets = await clickWhenReady(() => click('^Edit targets$'));
+await waitForText(/Target calories/i, 8000);
 await fillAria('Target calories', '2500');
 await fillAria('Target protein', '150');
-await clickIn('[role="dialog"]', '^Save targets$');
-await sleep(800);
-const targetsSaved = /Some targets are manual overrides/i.test(await bodyText()) && /of 2500 kcal/.test(await bodyText());
-check('personal targets override works', targetsSaved && await noCrash());
+const saveTargets = await clickIn('[role="dialog"]', '^Save targets$');
+await waitForText(/of 2500 kcal/, 10000);
+await sleep(300);
+const targetsBody = await bodyText();
+const targetsSaved = /Some targets are manual overrides/i.test(targetsBody) && /of 2500 kcal/.test(targetsBody);
+check('personal targets override works', editTargets === 'ok' && saveTargets === 'ok' && targetsSaved && await noCrash(), `edit=${editTargets} save=${saveTargets}`);
 
 // G. My foods: create a custom food, see it in search list.
-await click('^My foods$');
+const myFoodsTab = await clickWhenReady(() => click('^My foods$'));
 await sleep(500);
-await click('^\\+ New food$');
-await sleep(400);
+const newFood = await clickWhenReady(() => click('^\\+ New food$'));
+await waitForText(/Custom food name/i, 8000);
 await fillAria('Custom food name', 'Test protein lassi');
 await fillAria('Custom calories', '180');
 await fillAria('Custom protein', '12');
-await clickIn('[role="dialog"]', '^Save food$');
-await sleep(900);
+const saveFood = await clickIn('[role="dialog"]', '^Save food$');
+await waitForText(/Test protein lassi/, 10000);
+await sleep(300);
 const customSaved = /Test protein lassi/.test(await bodyText());
-check('custom food can be created', customSaved && await noCrash());
+check('custom food can be created', myFoodsTab === 'ok' && newFood === 'ok' && saveFood === 'ok' && customSaved && await noCrash(), `tab=${myFoodsTab} new=${newFood} save=${saveFood}`);
 
 // H. Meal plan: build, check 7-day menu, grocery list, provided meals and swaps.
 await click('^Meal plan$');
