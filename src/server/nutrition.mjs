@@ -162,7 +162,7 @@ const EGG_RANK = [
   [/^egg, white, raw, fresh|^boiled egg white|^egg white/i, 210], [/^egg, yolk/i, 200], [/^egg, whole, cooked, fried/i, 190],
   [/scrambled/i, 180], [/omelet|omelette/i, 170], [/egg curry|^egg, whole, cooked/i, 160],
 ];
-const COMMON_RE = /^(egg, whole, (raw, fresh|cooked, hard-boiled|cooked, poached|cooked, fried))|^boiled egg|^banana|^apple|^orange|^milk, whole|^bread, (whole-wheat|white)|^chicken,? breast|^chicken, broilers? or fryers, breast|^rice, white.*cooked|^oats$|^yogurt, plain|^cheese, paneer|^paneer|^idli|^dosa|^roti|^chapati|^potato|^tomato|^onion|^lentils.*cooked|^beans, kidney.*cooked|^almonds$|^peanuts.*roasted|^whey|^protein powder/i;
+const COMMON_RE = /^(egg, whole, (raw, fresh|cooked, hard-boiled|cooked, poached|cooked, fried))|^egg, white, raw, fresh|^egg, yolk, raw, fresh|^boiled egg|^banana|^apple|^orange|^milk, whole|^bread, (whole-wheat|white)|^chicken,? breast|^chicken, broilers? or fryers, breast|^rice, white.*cooked|^oats$|^yogurt, plain|^cheese, paneer|^paneer|^idli|^dosa|^roti|^chapati|^potato|^tomato|^onion|^lentils.*cooked|^beans, kidney.*cooked|^almonds$|^peanuts.*roasted|^whey|^protein powder/i;
 const BOILED_EGG = /^egg, whole, cooked, hard-boiled|boiled egg/i;
 function foodScore(food, q, tokens) {
   const name = food.name.toLowerCase();
