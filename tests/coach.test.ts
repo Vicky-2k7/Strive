@@ -14,7 +14,7 @@ describe('adaptive coach', () => {
     expect(missed!.detail).toMatch(/no saved session/i);
     expect(missed!.actions.length).toBe(1);
     expect(missed!.actions[0].kind).toBe('swap-days');
-    expect(missed!.actions[0].label).toMatch(/Move Pull( 2)? to today/i);
+    expect(missed!.actions[0].label).toMatch(/Move Pull( A| B| 2)? to today/i);
   });
 
   test('coach suggests adding an exercise for a neglected planned muscle', () => {
@@ -40,7 +40,7 @@ describe('adaptive coach', () => {
 
   test('swap-days moves the missed day into today slot', () => {
     const pushIdx = program.days.findIndex((d) => d.id === program.days.find((x) => x.name.startsWith('Push'))!.id);
-    const pullIdx = program.days.findIndex((d) => d.name === 'Pull');
+    const pullIdx = program.days.findIndex((d) => d.name.startsWith('Pull'));
     const next = applyCoachAction(program, { label: 'swap', kind: 'swap-days', payload: { dayA: pullIdx, dayB: pushIdx } }, FULL_PROFILE);
     expect(next.days[pushIdx].name).toBe(program.days[pullIdx].name);
   });
@@ -120,6 +120,6 @@ describe('adaptive coach', () => {
 
   test('pull exercise ids used in scenario exist', () => {
     expect(pull.exercises.length).toBeGreaterThan(0);
-    expect(push2.name).toBe('Push 2');
+    expect(push2.name).toMatch(/^Push/);
   });
 });

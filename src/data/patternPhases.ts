@@ -448,6 +448,48 @@ export const PATTERN_PHASES: Record<Pattern, string[]> = {
     'Keep the grip strong but not painful.',
     'Step down with control.',
   ],
+  cardio: [
+    'Start at an easy pace to warm up.',
+    'Move at the planned steady or interval pace.',
+    'Keep your breathing and posture controlled.',
+    'Slow down gradually to finish.',
+  ],
+  mobility: [
+    'Set a comfortable starting position.',
+    'Move slowly into the stretch or range.',
+    'Hold or pause without forcing.',
+    'Return slowly to the start.',
+  ],
+  jump: [
+    'Stand tall with the feet under the hips.',
+    'Dip and load the hips and knees.',
+    'Jump up or forward with the arms.',
+    'Land softly with bent knees and reset.',
+  ],
+  agility: [
+    'Start with soft knees and light feet.',
+    'Move quickly through the steps.',
+    'Keep the chest up and arms active.',
+    'Reset and repeat at controlled speed.',
+  ],
+  shadowbox: [
+    'Take a balanced boxing stance with hands up.',
+    'Throw a light controlled punch and rotate the hips.',
+    'Return the hand to guard quickly.',
+    'Move the feet and repeat the combination.',
+  ],
+  bag: [
+    'Stand in a balanced stance at a safe distance from the bag.',
+    'Throw a controlled punch and rotate the hips.',
+    'Return the hand to guard quickly.',
+    'Reset the stance and repeat.',
+  ],
+  medicine_ball: [
+    'Hold the soft ball overhead with both hands.',
+    'Swing the arms and hips to raise the ball.',
+    'Slam the ball down into the floor.',
+    'Pick the ball up with a flat back and reset.',
+  ],
 };
 
 /**

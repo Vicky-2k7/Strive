@@ -58,7 +58,8 @@ export type Pattern =
   | 'dead_bug' | 'ab_wheel' | 'pallof' | 'woodchop' | 'mountain_climber' | 'carry'
   | 'pushdown' | 'overhead_triceps' | 'skullcrusher' | 'kickback_triceps'
   | 'wrist_curl' | 'reverse_wrist_curl' | 'hang' | 'kettlebell_swing' | 'burpee' | 'sled_push'
-  | 'external_rotation' | 'wall_slide' | 'standing_leg_curl' | 'nordic' | 'glute_ham_raise' | 'sled_pull';
+  | 'external_rotation' | 'wall_slide' | 'standing_leg_curl' | 'nordic' | 'glute_ham_raise' | 'sled_pull'
+  | 'cardio' | 'mobility' | 'jump' | 'agility' | 'shadowbox' | 'bag' | 'medicine_ball';
 
 export interface Exercise {
   id: string;
@@ -84,6 +85,20 @@ export interface Exercise {
   advancedAlt?: string;
   substitution?: string;
   phases: string[];
+  /** Search aliases and common names. */
+  aliases?: string[];
+  /** How the exercise is logged. */
+  loggingType?: 'weight_reps' | 'reps' | 'duration' | 'distance_duration';
+  unilateral?: boolean;
+  objectives?: string[];
+  methodologies?: string[];
+  progressionIds?: string[];
+  regressionIds?: string[];
+  alternativeIds?: string[];
+  commonMistakes?: string[];
+  safetyNotes?: string;
+  progressionNote?: string;
+  regressionNote?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -123,6 +138,16 @@ export interface Profile {
   hostelMeals: boolean;
   gymPreference: string;
   onboarded?: boolean;
+  /** Fitness objective (separate from training methodology). */
+  objectiveId?: string;
+  secondaryObjectiveIds?: string[];
+  /** Selected training methodology id from the programme catalogue. */
+  methodologyId?: string;
+  priorityMuscles?: string[];
+  dislikedExercises?: string[];
+  activityLevel?: string;
+  livingArrangement?: string;
+  allergies?: string[];
 }
 
 export interface PrivacySettings {
@@ -156,6 +181,14 @@ export interface ProgramExercise {
   reps: string;
   restSec: number;
   flagged?: boolean;
+  /** Target effort, for example RPE 7 or 2 reps in reserve. */
+  intensity?: string;
+  /** What the reps number counts: repetitions, minutes or metres. */
+  measure?: 'reps' | 'minutes' | 'metres';
+  /** Alternative exercise ids for this slot. */
+  alternatives?: string[];
+  /** How to add load over weeks. */
+  progression?: string;
 }
 
 export interface ProgramDay {
@@ -163,6 +196,10 @@ export interface ProgramDay {
   name: string;
   focus: string;
   exercises: ProgramExercise[];
+  /** Session warm-up checklist. */
+  warmup?: string[];
+  /** Session cool-down checklist. */
+  cooldown?: string[];
 }
 
 export interface Program {
@@ -176,6 +213,12 @@ export interface Program {
   schedule: number[];
   restDays?: number[];
   updatedAt?: string;
+  methodologyId?: string;
+  objectiveId?: string;
+  /** Active week variant. */
+  week?: 'A' | 'B';
+  /** Both weekly variations. days always mirrors the active week. */
+  weeks?: { A: ProgramDay[]; B: ProgramDay[] };
 }
 
 export interface SetLog {
@@ -228,6 +271,8 @@ export interface FoodItem {
   id: string; name: string; category: string; brand?: string; veg: boolean; vegan: boolean; egg?: boolean;
   servings: FoodServing[]; per100: FoodNutrients; pricePer100g: number; tags: string[]; source: string;
   custom?: boolean; createdAt?: string;
+  aliases?: string[];
+  common?: boolean;
 }
 export interface CustomFood {
   id: string; name: string; brand?: string; category: string; servingLabel: string; servingGrams: number; per100: FoodNutrients; createdAt?: string;

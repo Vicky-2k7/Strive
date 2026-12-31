@@ -1,7 +1,7 @@
 // Nutrition helpers for the UI: targets, meal categories, serving math, recipes, totals and feedback.
 // The server owns food search and the budget meal planner.
 import { FOODS, FOOD_BY_ID } from '../data/foods';
-import type { CustomFood, FoodItem, MealKey, NutritionLog, NutritionTargets, Profile, Recipe } from '../types';
+import type { CustomFood, FoodItem, FoodServing, MealKey, NutritionLog, NutritionTargets, Profile, Recipe } from '../types';
 import { calorieTarget, proteinTarget } from './analytics';
 
 export { FOODS, FOOD_BY_ID };
@@ -59,31 +59,35 @@ export interface MacroTargets {
 }
 export function macroTargets(p: Profile | null): MacroTargets {
   const missing: string[] = [];
-  if (!p) return { calories: null, proteinG: null, fatG: null, carbsG: null, fiberG: null, waterMl: null, bmr: null, tdee: null, missing: ['profile'], estimate: true };
+  const none = (warning?: string): MacroTargets => ({ calories: null, proteinG: null, fatG: null, carbsG: null, fiberG: null, waterMl: null, bmr: null, tdee: null, missing, estimate: true, warning });
+  if (!p) { missing.push('profile'); return none(); }
   if (!p.weightKg) missing.push('weight');
   if (!p.heightCm) missing.push('height');
   if (!p.age) missing.push('age');
   if (!p.gender) missing.push('sex');
-  const w = p.weightKg ?? null;
-  const goal = p.primaryGoal;
-  let bmr: number | null = null; let tdee: number | null = null; let calories: number | null = null;
-  if (missing.length === 0) {
-    const sexConst = p.gender === 'male' ? 5 : p.gender === 'female' ? -161 : -78;
-    bmr = 10 * w! + 6.25 * p.heightCm! - 5 * p.age! + sexConst;
-    const days = p.daysPerWeek || 3;
-    const base = days <= 2 ? 1.3 : days <= 3 ? 1.45 : days <= 4 ? 1.55 : days <= 5 ? 1.65 : 1.725;
-    const adjLen = p.sessionMinutes > 75 ? 0.05 : p.sessionMinutes < 35 ? -0.05 : 0;
-    tdee = bmr * (base + adjLen);
-    let adj = 0;
-    if (goal === 'muscle-gain') adj = 0.115; else if (goal === 'lean-bulk' || goal === 'recomposition') adj = 0.055; else if (goal === 'fat-loss') adj = -0.16; else if (goal === 'weight-loss') adj = -0.185; else if (goal === 'strength' || goal === 'athletic') adj = 0.06;
-    calories = Math.round((tdee * (1 + adj)) / 10) * 10;
+  // Do not show partial or fabricated targets. All body details are needed for a personal estimate.
+  if (missing.length > 0) {
+    return { ...none(), warning: `Personal targets are not available yet. Add ${missing.join(', ')} in your profile to get an estimate. You can still log food and see your totals.` };
   }
-  const proteinG = w ? Math.round(w * (goal === 'fat-loss' || goal === 'weight-loss' ? 1.9 : 1.6)) : null;
-  const fatG = w ? Math.round(w * 0.8) : null;
-  const carbsG = calories && proteinG && fatG ? Math.max(50, Math.round((calories - proteinG * 4 - fatG * 9) / 4)) : null;
-  const fiberG = calories ? Math.round((calories / 1000) * 14) : null;
-  const warning = p.age && p.age < 18 ? 'STRIVE targets are made for adults. If you are under 18, ask a doctor or dietitian.' : undefined;
-  return { calories, proteinG, fatG, carbsG, fiberG, waterMl: w ? Math.round(w * 33) : null, bmr: bmr ? Math.round(bmr) : null, tdee: tdee ? Math.round(tdee) : null, missing, estimate: true, warning };
+  const w = p.weightKg!;
+  if (p.age! < 18) return none('STRIVE nutrition targets are only for adults. If you are under 18, ask a doctor or dietitian. You can still log food and see totals.');
+  const goal = p.primaryGoal;
+  const sexConst = p.gender === 'male' ? 5 : p.gender === 'female' ? -161 : -78;
+  const bmr = 10 * w + 6.25 * p.heightCm! - 5 * p.age! + sexConst;
+  const days = p.daysPerWeek || 3;
+  const base = days <= 2 ? 1.3 : days <= 3 ? 1.45 : days <= 4 ? 1.55 : days <= 5 ? 1.65 : 1.725;
+  const adjLen = p.sessionMinutes > 75 ? 0.05 : p.sessionMinutes < 35 ? -0.05 : 0;
+  const tdee = bmr * (base + adjLen);
+  let adj = 0;
+  if (p.objectiveId === 'muscle-building' || goal === 'muscle-gain') adj = 0.115; else if (goal === 'lean-bulk' || goal === 'recomposition') adj = 0.055; else if (goal === 'fat-loss') adj = -0.16; else if (goal === 'weight-loss') adj = -0.185; else if (goal === 'strength' || goal === 'athletic') adj = 0.06;
+  // Keep fat-loss targets conservative: never below 80% of maintenance in this estimate.
+  if (adj < -0.2) adj = -0.2;
+  const calories = Math.round((tdee * (1 + adj)) / 10) * 10;
+  const proteinG = Math.round(w * (goal === 'fat-loss' || goal === 'weight-loss' ? 1.9 : 1.6));
+  const fatG = Math.round(w * 0.8);
+  const carbsG = Math.max(50, Math.round((calories - proteinG * 4 - fatG * 9) / 4));
+  const fiberG = Math.round((calories / 1000) * 14);
+  return { calories, proteinG, fatG, carbsG, fiberG, waterMl: Math.round(w * 33), bmr: Math.round(bmr), tdee: Math.round(tdee), missing, estimate: true };
 }
 /** Effective targets: manual overrides replace the estimate. */
 export function effectiveTargets(p: Profile | null, override: NutritionTargets | null): MacroTargets {
@@ -151,18 +155,141 @@ export function nutrientsForGrams(food: FoodItem, grams: number) {
     fiberG: opt(p.fiberG), sugarG: opt(p.sugarG), satFatG: opt(p.satFatG), sodiumMg: opt(p.sodiumMg),
   };
 }
-export function defaultServingIndex(food: FoodItem): number {
-  if (!food.servings || food.servings.length === 0) return -1;
-  const idx = food.servings.findIndex((s) => !['g', 'ml', 'grams', 'serving'].includes(s.unit) && s.grams > 0);
-  return idx >= 0 ? idx : 0;
+// Fallback household units for foods whose database record only has grams.
+export function inferredServing(food: FoodItem): FoodServing | null {
+  const n = food.name.toLowerCase();
+  const rule = (re: RegExp, unit: string, grams: number): FoodServing | null => (re.test(n) ? { label: unit, unit, grams } : null);
+  if (food.category === 'beverages' || food.category === 'dairy') {
+    if (/milk|lassi|buttermilk|shake/.test(n)) return { label: 'glass', unit: 'glass', grams: 250 };
+    const drink = rule(/water|cola|soda|juice|tea|coffee/, 'glass', 250); if (drink) return drink;
+  }
+  return rule(/^egg,? whole|^whole egg|\begg\b|omelet|omelette/, 'piece', 50)
+    ?? rule(/^egg,? white|egg white/, 'white', 33)
+    ?? rule(/banana/, 'medium', 118)
+    ?? rule(/^apple|apples/, 'medium', 180)
+    ?? rule(/bread/, 'slice', 30)
+    ?? rule(/chapati|roti/, 'piece', 40)
+    ?? rule(/^rice|rice,/, 'bowl', 150)
+    ?? rule(/dosa/, 'piece', 80)
+    ?? rule(/idli/, 'piece', 40)
+    ?? rule(/curd|yogurt|yoghurt/, 'bowl', 150)
+    ?? rule(/dal|lentil/, 'bowl', 150)
+    ?? rule(/oil|ghee|butter/, 'tsp', 5)
+    ?? rule(/whey|protein powder|protein isolate|casein|mass gainer/, 'scoop', 30)
+    ?? rule(/almond|peanut|cashew|walnut|nut,|nuts,|seed/, 'handful', 30)
+    ?? rule(/chicken.*breast|chicken, breast/, 'portion', 100)
+    ?? null;
 }
-/** Serving options meaningful for the food: its real household units plus g / ml. */
+export function defaultServingIndex(food: FoodItem): number {
+  const opts = servingOptions(food);
+  // Prefer a real household unit (piece, bowl, scoop, glass, slice) over raw grams.
+  const idx = opts.findIndex((s) => !['g', 'ml', 'grams', 'serving'].includes(s.unit));
+  if (idx >= 0) return idx;
+  const serving = opts.findIndex((s) => s.unit === 'serving');
+  return serving >= 0 ? serving : 0;
+}
+/** Serving options meaningful for the food: its real household units, a serving, and g / ml. */
 export function servingOptions(food: FoodItem) {
-  const list = (food.servings ?? []).filter((s) => s.grams > 0 && s.unit !== 'serving' && s.label !== 'serving');
+  const raw = (food.servings ?? []).filter((s) => s.grams > 0);
+  const household = raw.filter((s) => !['g', 'ml', 'grams', 'serving'].includes(s.unit) && s.label !== 'serving');
+  const list: FoodServing[] = household.map((s) => ({ label: s.label || s.unit, unit: s.unit, grams: s.grams }));
+  // Whole eggs: always offer small, medium/piece and large sizes (defined weights).
+  if (/^egg,? whole|^boiled egg \(whole|^whole egg|hard-boiled/i.test(food.name)) {
+    const piece = list.find((s) => s.unit === 'piece');
+    if (piece) {
+      for (const [unit, grams] of [['small', 40], ['large', 55]] as [string, number][]) {
+        if (!list.some((s) => s.unit === unit)) list.push({ label: unit, unit, grams: unit === 'large' ? grams : grams });
+      }
+    }
+  }
+  if (list.length === 0) {
+    const inferred = inferredServing(food);
+    if (inferred) list.push(inferred);
+    else {
+      const servingRow = raw.find((s) => s.unit === 'serving') ?? { unit: 'serving', grams: 100 };
+      list.push({ label: 'serving', unit: 'serving', grams: servingRow.grams || 100 });
+    }
+  }
   const hasG = list.some((s) => s.unit === 'g' || s.unit === 'ml');
-  const out = [...list];
-  if (!hasG) out.push({ label: 'grams', unit: food.category === 'beverages' ? 'ml' : 'g', grams: 1 });
-  return out.length > 0 ? out : [{ label: 'serving', unit: 'g', grams: 100 }];
+  if (!hasG) {
+    const rawG = raw.find((s) => s.unit === 'g' || s.unit === 'ml');
+    const unit = rawG?.unit ?? (food.category === 'beverages' ? 'ml' : 'g');
+    list.push({ label: unit === 'ml' ? 'ml' : 'grams', unit, grams: 1 });
+  }
+  return list;
+}
+
+/** Choose the serving option index that best matches a natural-language unit. */
+export function servingIndexForUnit(food: FoodItem, unit?: string): number {
+  if (!unit) return Math.max(0, defaultServingIndex(food));
+  const opts = servingOptions(food);
+  const u = unit.toLowerCase();
+  const aliases: Record<string, string[]> = { piece: ['piece', 'medium', 'large', 'small', 'egg', 'white', 'cube', 'slice'], glass: ['glass', 'cup'], bowl: ['bowl', 'cup'], g: ['g'], ml: ['ml'], scoop: ['scoop'], slice: ['slice', 'piece'], tsp: ['tsp'], tbsp: ['tbsp'], handful: ['handful'] };
+  const targets = aliases[u] ?? [u];
+  const idx = opts.findIndex((s) => targets.includes(s.unit.toLowerCase()));
+  return idx >= 0 ? idx : Math.max(0, defaultServingIndex(food));
+}
+
+/** Natural-language food entry: "2 eggs", "200g chicken breast", "1 bowl rice", "1.5 scoops protein powder". */
+export interface ParsedFoodText { qty: number; unit?: string; name: string; preparation?: string; raw: string; }
+export function parseFoodText(text: string): ParsedFoodText | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  const numMatch = /^(\d+(?:\.\d+)?|\d+\/\d+|\d+\s+\d+\/\d+)\s*/i.exec(raw);
+  if (!numMatch) return null;
+  let qty = NaN;
+  const ns = numMatch[1].trim();
+  if (/^\d+\s+\d+\/\d+$/.test(ns)) { const [a, b] = ns.split(/\s+/); const [n, d] = b.split('/').map(Number); qty = Number(a) + n / d; }
+  else if (/^\d+\/\d+$/.test(ns)) { const [n, d] = ns.split('/').map(Number); qty = n / d; }
+  else qty = Number(ns);
+  if (!Number.isFinite(qty) || qty <= 0) return null;
+  let rest = raw.slice(numMatch[0].length).trim();
+  if (!rest) return null;
+  const eggWhite = /^egg\s+whites?\b\s*/i.exec(rest);
+  if (eggWhite) {
+    const tail = rest.slice(eggWhite[0].length).trim();
+    rest = tail ? `egg white ${tail}` : 'egg white';
+  }
+  let unit: string | undefined;
+  const unitMatch = /^(kg|g|gm|grams?|ml|l|litres?|liters?|pieces?|pcs|eggs?|chapatis?|rotis?|scoops?|bowls?|cups?|glasses?|slices?|tbsp|tablespoons?|tsp|teaspoons?|handfuls?|servings?)\b\s*/i.exec(rest);
+  if (unitMatch) {
+    const u = unitMatch[1].toLowerCase();
+    rest = rest.slice(unitMatch[0].length).trim();
+    if (/^(g|gm|grams?)$/.test(u)) unit = 'g';
+    else if (u === 'kg') { unit = 'g'; qty *= 1000; }
+    else if (/^(ml)$/.test(u)) unit = 'ml';
+    else if (/^(l|litres?|liters?)$/.test(u)) { unit = 'ml'; qty *= 1000; }
+    else if (/^(eggs?)$/.test(u)) { unit = 'piece'; if (!rest) rest = 'egg'; else rest = `egg ${rest}`; }
+    else if (/^chapatis?$/.test(u)) { unit = 'piece'; if (!rest) rest = 'chapati'; }
+    else if (/^rotis?$/.test(u)) { unit = 'piece'; if (!rest) rest = 'roti'; }
+    else if (/^(scoops?)$/.test(u)) unit = 'scoop';
+    else if (/^(bowls?)$/.test(u)) unit = 'bowl';
+    else if (/^(cups?)$/.test(u)) unit = 'cup';
+    else if (/^(glasses?)$/.test(u)) unit = 'glass';
+    else if (/^(slices?)$/.test(u)) unit = 'slice';
+    else if (/^(pieces?|pcs)$/.test(u)) unit = 'piece';
+    else if (/^tbsp|^tablespoons?$/.test(u)) unit = 'tbsp';
+    else if (/^tsp|^teaspoons?$/.test(u)) unit = 'tsp';
+    else if (/^handfuls?$/.test(u)) unit = 'handful';
+    else if (/^servings?$/.test(u)) unit = 'serving';
+  } else {
+    const inline = /^(g|gm|grams?|ml|kg|scoops?|bowls?|cups?|glasses?|slices?|pieces?)\b/i.exec(raw.slice(numMatch[0].length));
+    if (inline) unit = inline[1].toLowerCase();
+  }
+  // "egg whites" is a serving type, not a unit word.
+  let name = rest.replace(/\s+/g, ' ').trim();
+  if (!unit && /^eggs?\b/i.test(name)) unit = 'piece';
+  if (!unit && /^chapatis?\b|^rotis?\b/i.test(name)) unit = 'piece';
+  if (!name) return null;
+  let preparation: string | undefined;
+  const prepMatch = /\b(boiled|fried|scrambled|poached|omelette|omelet|grilled|roasted|baked|steamed|raw|cooked|curry|bhurji)\b/i.exec(name);
+  if (prepMatch) preparation = prepMatch[1].toLowerCase();
+  // Strip trailing "with sambar" style sides so the base food is found.
+  const withSide = /\s+with\s+.+$/i.exec(name);
+  if (withSide) name = name.slice(0, withSide.index).trim();
+  if (!unit && /^(egg|eggs)$/i.test(name)) unit = 'piece';
+  if (/^egg whites?$/i.test(name)) { unit = 'white'; name = 'egg white'; }
+  return { qty: Math.round(qty * 100) / 100, unit, name, preparation, raw };
 }
 export function gramsForServing(food: FoodItem, servingIdx: number, qty: number): number {
   const opts = servingOptions(food);

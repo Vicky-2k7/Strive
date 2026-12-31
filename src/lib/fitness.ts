@@ -199,8 +199,15 @@ function restFor(p: Profile, ex: Exercise): number {
   if (p.primaryGoal === 'strength') return ex.category === 'compound' ? 150 : 90;
   return ex.category === 'compound' ? 90 : 60;
 }
+import { generateCatalogueProgram } from './programEngine';
+
+/** Generate a complete two-week programme from the catalogue for the user's chosen methodology. */
+export function generateProgram(p: Profile): Program {
+  return generateCatalogueProgram(p);
+}
+
 // ---------------------------------------------------------------------------
-// Program generator: movement-pattern based, goal and equipment aware
+// Legacy generator helpers (kept for the catalogue builders below)
 // ---------------------------------------------------------------------------
 const SPLITS: Record<string, { name: string }> = {
   fullbody: { name: 'Full-body' },
@@ -298,8 +305,10 @@ function buildDay(id: string, name: string, focus: string, specs: PickSpec[], ta
 export function validateProgram(program: Program): { valid: boolean; warnings: string[] } {
   const warnings: string[] = [];
   const allPrimary = new Set<string>();
+  const lightOnly = ['cardio', 'mobility', 'active_recovery', 'liss', 'running', 'hiit', 'cardiovascular_training', 'mobility_flexibility'].includes(program.methodologyId ?? '');
   for (const day of program.days) {
-    if (day.exercises.length < 3) warnings.push(`${day.name} has fewer than 3 exercises. Add more work for a complete session.`);
+    if (!lightOnly && day.exercises.length < 3) warnings.push(`${day.name} has fewer than 3 exercises. Add more work for a complete session.`);
+    if (lightOnly && day.exercises.length < 1) warnings.push(`${day.name} has no exercises. Add a movement to complete the session.`);
     const seen = new Set<string>();
     const patternCount: Record<string, number> = {};
     let compound = 0;
@@ -321,9 +330,11 @@ export function validateProgram(program: Program): { valid: boolean; warnings: s
     { id: 'gluteus_maximus', label: 'glutes' }, { id: 'deltoid_lateral', label: 'side shoulders' },
   ];
   // Muscle groups such as hamstrings and quadriceps expand to several muscle ids; any one of them counts as direct work.
-  const missing = must.filter((m) => !expandMuscle(m.id).some((id) => allPrimary.has(id)));
-  if (missing.length > 0) warnings.push(`Program has no direct primary work for: ${missing.map((m) => m.label).join(', ')}.`);
-  if (program.days.length >= 4 && !allPrimary.has('rectus_abdominis')) warnings.push('No direct core work in the program.');
+  if (!lightOnly) {
+    const missing = must.filter((m) => !expandMuscle(m.id).some((id) => allPrimary.has(id)));
+    if (missing.length > 0) warnings.push(`Program has no direct primary work for: ${missing.map((m) => m.label).join(', ')}.`);
+    if (program.days.length >= 4 && !allPrimary.has('rectus_abdominis') && program.days.some((d) => d.exercises.some((e) => EXERCISE_BY_ID[e.exerciseId]?.category !== 'cardio' && EXERCISE_BY_ID[e.exerciseId]?.category !== 'mobility'))) warnings.push('No direct core work in the program.');
+  }
   return { valid: warnings.length === 0, warnings };
 }
 
@@ -439,7 +450,7 @@ function upperLowerDay(i: number, p: Profile, ctx: PickCtx): ProgramDay {
   return buildDay(`ul-${i}`, `Lower ${String.fromCharCode(65 + v)}`, 'Quads, hamstrings, glutes, core', beginner ? specs.slice(0, 5) : specs, ['quadriceps', 'gluteus_maximus', 'biceps_femoris', 'rectus_abdominis', 'gastrocnemius_medial'], p, ctx);
 }
 
-export function generateProgram(p: Profile): Program {
+function generateLegacyProgram(p: Profile): Program {
   const days = Math.max(1, Math.min(7, p.daysPerWeek));
   const beginner = p.experience === 'never' || p.experience === 'under6m';
   const daysList: ProgramDay[] = [];

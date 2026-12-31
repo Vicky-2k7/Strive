@@ -40,8 +40,10 @@ function pushupSession(id, startedAt, reps) {
     exercises: [{ id: `${id}-e0`, exerciseId: 'pushup', position: 0, status: 'completed', sets: [{ id: `${id}-s0`, setIndex: 0, weightKg: 0, reps, rpe: 7, done: true }] }],
   };
 }
-await fetch(`${API}/api/sessions/ov-push-1`, { method: 'PUT', headers: authHeaders, body: JSON.stringify(pushupSession('ov-push-1', new Date(Date.now() - 6 * 86400000).toISOString(), 10)) });
-await fetch(`${API}/api/sessions/ov-push-2`, { method: 'PUT', headers: authHeaders, body: JSON.stringify(pushupSession('ov-push-2', new Date(Date.now() - 2 * 86400000).toISOString(), 15)) });
+const SID = `ov-push-${stamp}`;
+const s1 = await fetch(`${API}/api/sessions/${SID}-1`, { method: 'PUT', headers: authHeaders, body: JSON.stringify(pushupSession(`${SID}-1`, new Date(Date.now() - 6 * 86400000).toISOString(), 10)) });
+const s2 = await fetch(`${API}/api/sessions/${SID}-2`, { method: 'PUT', headers: authHeaders, body: JSON.stringify(pushupSession(`${SID}-2`, new Date(Date.now() - 2 * 86400000).toISOString(), 15)) });
+if (!s1.ok || !s2.ok) { console.error('session seed failed', s1.status, s2.status, await s1.text(), await s2.text()); process.exit(1); }
 
 const chrome = spawn(CHROME, [
   '--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,

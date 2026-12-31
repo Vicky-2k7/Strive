@@ -6,7 +6,7 @@ import { EXERCISES, expandMuscle } from '../src/data/metadata';
 import { MUSCLES } from '../src/data/muscles';
 import { FOODS } from '../src/data/foods';
 
-const SEED_VERSION = 1;
+const SEED_VERSION = 2;
 
 const muscles = MUSCLES.map((m) => ({ id: m.id, name: m.name, common: m.common, region: m.region }));
 const exercises = EXERCISES.map((e) => ({

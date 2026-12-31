@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { Equipment, Experience, Profile } from '../types';
 import { Btn, Chip, Field, Notice, ProgressBar, inputCls } from '../components/ui';
-import { EQUIPMENT_OPTIONS, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATIONS } from '../data/metadata';
+import { EQUIPMENT_OPTIONS, EXERCISES, EXPERIENCE_LABELS, EXPERIENCE_ORDER, GOALS, LIMITATIONS } from '../data/metadata';
+import { METHODOLOGIES, OBJECTIVES, methodologiesForDays } from '../data/programCatalog';
 import { generateProgram } from '../lib/fitness';
 import { DIET_PREFERENCES, COOKING_OPTIONS, RESTRICTIONS } from '../lib/nutrition';
 import { WEEKDAY_NAMES } from '../lib/analytics';
@@ -13,7 +14,15 @@ const DEFAULT_PROFILE: Profile = {
   experience: 'never', primaryGoal: 'muscle-gain', secondaryGoals: [], environment: 'gym', equipment: ['bodyweight', 'dumbbell', 'barbell', 'cable', 'machine', 'bench'],
   daysPerWeek: 6, sessionMinutes: 60, preferredDays: [0, 1, 2, 3, 4, 5], preferredTime: 'evening', limitations: [],
   dietPreference: 'nonveg', foodRestrictions: [], nutritionBudgetInr: 3000, cookingEquipment: 'induction', hostelMeals: false, gymPreference: 'gym', onboarded: false,
+  objectiveId: 'muscle-building', secondaryObjectiveIds: [], methodologyId: '', priorityMuscles: [], dislikedExercises: [], activityLevel: 'moderate', livingArrangement: 'home',
 };
+const PRIORITY_MUSCLES: { id: string; label: string }[] = [
+  { id: 'pectoralis_major', label: 'Chest' }, { id: 'latissimus_dorsi', label: 'Back' }, { id: 'deltoid_lateral', label: 'Shoulders' },
+  { id: 'biceps_brachii', label: 'Biceps' }, { id: 'triceps_brachii', label: 'Triceps' }, { id: 'rectus_abdominis', label: 'Abs' },
+  { id: 'quadriceps', label: 'Quadriceps' }, { id: 'hamstrings', label: 'Hamstrings' }, { id: 'gluteus_maximus', label: 'Glutes' },
+  { id: 'gastrocnemius_medial', label: 'Calves' }, { id: 'trapezius', label: 'Traps' }, { id: 'forearm_flexors', label: 'Forearms' },
+];
+const ACTIVITY_LEVELS = [{ id: 'low', label: 'Mostly sitting' }, { id: 'light', label: 'Light daily movement' }, { id: 'moderate', label: 'Active most days' }, { id: 'high', label: 'Very active job or sport' }];
 
 export default function OnboardingScreen({ go }: { go: Go }) {
   const s = useApp();
@@ -32,7 +41,16 @@ export default function OnboardingScreen({ go }: { go: Go }) {
   const finish = async (skip: boolean) => {
     setBusy(true); setError(null);
     try {
-      const base: Profile = skip ? { ...DEFAULT_PROFILE, name: s.user?.name ?? '', onboarded: true } : { ...p, name: p.name.trim() || s.user?.name || s.user?.username || 'Athlete', onboarded: true };
+      const dislikedIds = (p.dislikedExercises ?? []).flatMap((token) => {
+        const t = token.trim().toLowerCase();
+        if (!t) return [];
+        const byId = EXERCISES.find((e) => e.id === t);
+        if (byId) return [byId.id];
+        const byName = EXERCISES.filter((e) => e.name.toLowerCase().includes(t) || e.aliases?.some((a) => a === t));
+        return byName.slice(0, 3).map((e) => e.id);
+      });
+      const objective = OBJECTIVES.find((o) => o.id === p.objectiveId) ?? OBJECTIVES[0];
+      const base: Profile = skip ? { ...DEFAULT_PROFILE, name: s.user?.name ?? '', onboarded: true } : { ...p, name: p.name.trim() || s.user?.name || s.user?.username || 'Athlete', onboarded: true, primaryGoal: objective.legacyGoal, objectiveId: objective.id, dislikedExercises: [...new Set(dislikedIds)] };
       if (skip) {
         // Default profile: 6 days, muscle gain, no limitations; workload is scaled to the user's experience.
         base.daysPerWeek = 6; base.primaryGoal = 'muscle-gain'; base.limitations = []; base.preferredDays = [0, 1, 2, 3, 4, 5];
@@ -96,16 +114,20 @@ export default function OnboardingScreen({ go }: { go: Go }) {
         {step === 1 && (
           <>
             <Field label="Fitness experience"><select className={inputCls} value={p.experience} onChange={(e) => set('experience', e.target.value as Experience)}>{EXPERIENCE_ORDER.map((x) => <option key={x} value={x}>{EXPERIENCE_LABELS[x]}</option>)}</select></Field>
-            <Field label="Primary goal">
-              <div className="grid gap-2 sm:grid-cols-2">
-                {GOALS.filter((g) => ['muscle-gain', 'fat-loss', 'strength', 'endurance', 'general-fitness', 'recomposition'].includes(g.id)).map((g) => (
-                  <button key={g.id} type="button" onClick={() => set('primaryGoal', g.id)} className={`rounded-xl border px-3 py-2.5 text-left ${p.primaryGoal === g.id ? 'border-lime bg-lime/10' : 'border-line bg-carbon'}`}>
-                    <span className="block text-sm font-semibold">{g.label}</span>
-                    <span className="mt-0.5 block text-[11px] leading-snug text-steel">{g.why}</span>
+            <Field label="Primary fitness objective" hint="Your objective is what you want to achieve. You choose the training method in the next step.">
+              <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {OBJECTIVES.map((o) => (
+                  <button key={o.id} type="button" onClick={() => { set('objectiveId', o.id); set('primaryGoal', o.legacyGoal); }} className={`rounded-xl border px-3 py-2.5 text-left ${p.objectiveId === o.id ? 'border-lime bg-lime/10' : 'border-line bg-carbon'}`}>
+                    <span className="block text-sm font-semibold">{o.label}</span>
+                    <span className="mt-0.5 block text-[11px] leading-snug text-steel">{o.why}</span>
                   </button>
                 ))}
               </div>
             </Field>
+            <Field label="Secondary objectives (optional)">
+              <div className="flex flex-wrap gap-1.5">{OBJECTIVES.filter((o) => o.id !== p.objectiveId).map((o) => <Chip key={o.id} active={(p.secondaryObjectiveIds ?? []).includes(o.id)} onClick={() => set('secondaryObjectiveIds', toggle(p.secondaryObjectiveIds ?? [], o.id))}>{o.label.split(' and ')[0].split(' / ')[0]}</Chip>)}</div>
+            </Field>
+            <Field label="Activity level"><select className={inputCls} value={p.activityLevel ?? 'moderate'} onChange={(e) => set('activityLevel', e.target.value)}>{ACTIVITY_LEVELS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select></Field>
             <Field label="Target body weight (kg, optional)" hint="Used for the body weight goal tracker only."><input className={inputCls} type="number" min={30} max={300} step="0.1" value={p.targetWeightKg ?? ''} onChange={(e) => set('targetWeightKg', e.target.value ? Number(e.target.value) : null)} /></Field>
           </>
         )}
@@ -123,6 +145,17 @@ export default function OnboardingScreen({ go }: { go: Go }) {
               <div className="flex flex-wrap gap-1.5">{WEEKDAY_NAMES.map((d, i) => <Chip key={d} active={p.preferredDays.includes(i)} onClick={() => set('preferredDays', toggle(p.preferredDays, i))}>{d.slice(0, 3)}</Chip>)}</div>
             </Field>
             <Field label={`Session length: ${p.sessionMinutes} minutes`}><input type="range" min={20} max={90} step={5} value={p.sessionMinutes} onChange={(e) => set('sessionMinutes', Number(e.target.value))} className="w-full accent-[#C6F24E]" aria-label="Session length" /></Field>
+            <Field label="Training methodology" hint="Each method has a full Week 1 and Week 2 plan. The list shows only methods that fit your available days.">
+              <select className={inputCls} aria-label="Training methodology" value={p.methodologyId ?? ''} onChange={(e) => set('methodologyId', e.target.value)}>
+                <option value="">Recommended for my goal</option>
+                {methodologiesForDays(p.daysPerWeek).map((m) => <option key={m.id} value={m.id}>{m.label} ({m.minDays}–{m.maxDays} days) · {m.focus}</option>)}
+                {METHODOLOGIES.filter((m) => p.daysPerWeek >= m.minDays && p.daysPerWeek <= m.maxDays).length === 0 && <option value="">Full Body</option>}
+              </select>
+            </Field>
+            <Field label="Priority muscle groups (optional)" hint="The first exercise for a priority muscle gets one extra set.">
+              <div className="flex flex-wrap gap-1.5">{PRIORITY_MUSCLES.map((m) => <Chip key={m.id} active={(p.priorityMuscles ?? []).includes(m.id)} onClick={() => set('priorityMuscles', toggle(p.priorityMuscles ?? [], m.id))}>{m.label}</Chip>)}</div>
+            </Field>
+            <Field label="Exercises you dislike (optional)" hint="Write names separated by commas, for example: burpees, barbell row."><input className={inputCls} value={(p.dislikedExercises ?? []).join(', ')} onChange={(e) => set('dislikedExercises', e.target.value.split(',').map((x) => x.trim()).filter(Boolean))} placeholder="burpees, lunges" /></Field>
             {p.experience === 'never' && <Notice tone="info">New lifters get lighter sessions (fewer exercises and sets) even with 5–6 training days, so you can build the habit safely.</Notice>}
           </>
         )}
@@ -146,7 +179,8 @@ export default function OnboardingScreen({ go }: { go: Go }) {
             <Review label="Name" value={p.name || s.user?.name || '—'} />
             <Review label="Anatomy model" value={p.anatomyModel} />
             <Review label="Experience" value={EXPERIENCE_LABELS[p.experience]} />
-            <Review label="Goal" value={GOALS.find((g) => g.id === p.primaryGoal)?.label ?? p.primaryGoal} />
+            <Review label="Objective" value={OBJECTIVES.find((o) => o.id === p.objectiveId)?.label ?? p.primaryGoal} />
+            <Review label="Methodology" value={p.methodologyId ? (METHODOLOGIES.find((m) => m.id === p.methodologyId)?.label ?? p.methodologyId) : 'Recommended for my goal'} />
             <Review label="Training" value={`${p.daysPerWeek} days/week · ${p.sessionMinutes} min · ${p.gymPreference}`} />
             <Review label="Preferred days" value={(p.preferredDays.length ? [...p.preferredDays].sort().map((d) => WEEKDAY_NAMES[d].slice(0, 3)).join(', ') : 'Auto')} />
             <Review label="Equipment" value={p.equipment.join(', ') || 'Body weight only'} />

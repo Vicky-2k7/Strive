@@ -475,7 +475,7 @@ async function run(env) {
     for (let i = 0; i < seedStmts.length; i += CHUNK) await runBatch(seedStmts.slice(i, i + CHUNK));
   }
   // Seed the food composition database. Versioned separately so a food data update does not re-seed workouts.
-  const FOOD_DB_VERSION = '2';
+  const FOOD_DB_VERSION = '3';
   const foodSeeded = await db.prepare("SELECT value FROM app_config WHERE key = 'food_db_version'").first();
   if (!foodSeeded || Number(foodSeeded.value) < Number(FOOD_DB_VERSION)) {
     const { FOOD_DB } = await import('./foods.mjs');

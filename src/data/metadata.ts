@@ -1,9 +1,12 @@
 import type { Equipment, Exercise, Experience, Limitation } from '../types';
 import { EXERCISES_A } from './exercisesA';
 import { EXERCISES_B } from './exercisesB';
+import { EXERCISES_C } from './exercisesC';
+import { EXERCISES_D } from './exercisesD';
+import { enrichExercises } from './exerciseEnrichment';
 import { MUSCLES, MUSCLE_BY_ID } from './muscles';
 
-export const EXERCISES: Exercise[] = [...EXERCISES_A, ...EXERCISES_B];
+export const EXERCISES: Exercise[] = enrichExercises([...EXERCISES_A, ...EXERCISES_B, ...EXERCISES_C, ...EXERCISES_D]);
 export const EXERCISE_BY_ID: Record<string, Exercise> = Object.fromEntries(EXERCISES.map((e) => [e.id, e]));
 
 export const GROUP_ALIASES: Record<string, string[]> = {
@@ -50,7 +53,7 @@ export interface ExerciseFilter {
 export function filterExercises(f: ExerciseFilter): Exercise[] {
   const q = f.q?.trim().toLowerCase();
   return EXERCISES.filter((e) => {
-    if (q && !e.name.toLowerCase().includes(q) && !e.alt?.some((a) => a.toLowerCase().includes(q))) return false;
+    if (q && !e.name.toLowerCase().includes(q) && !e.aliases?.some((a) => a.includes(q) || a.includes(q.replace(/s$/, '')))) return false;
     if (f.muscle && !exercisesForMuscle(f.muscle).some((x) => x.exercise.id === e.id)) return false;
     if (f.equipment && f.equipment.length > 0 && !e.equipment.some((eq) => f.equipment!.includes(eq)) && !e.equipment.includes('bodyweight')) return false;
     if (f.difficulty && e.difficulty > f.difficulty) return false;

@@ -5,6 +5,8 @@ import { Badge, Btn, Card, Chip, Empty, Field, Icon, Notice, PageHeader, Section
 import { useApp, savePlan, saveSession, deleteSession, toast, ApiError, isPro } from '../lib/store';
 import { EXERCISE_BY_ID, EXERCISES, expandMuscle, exercisesForMuscle } from '../data/metadata';
 import { generateProgram, hasEquipment, validateProgram } from '../lib/fitness';
+import { progressionSuggestions } from '../lib/programEngine';
+import { METHODOLOGY_BY_ID } from '../data/programCatalog';
 import { WEEKDAY_NAMES, dayKey, sessionKey } from '../lib/analytics';
 import { startWorkout, startCustomWorkout } from './workoutStart';
 import { isFlagged } from '../lib/fitness';
@@ -17,7 +19,9 @@ export default function TrainScreen({ go }: { go: Go }) {
   const [busy, setBusy] = useState(false);
   const [editSession, setEditSession] = useState<SessionDoc | null>(null);
   const plan = s.program;
+  const activeWeek: 'A' | 'B' = plan?.week === 'B' ? 'B' : 'A';
   const planWarnings = useMemo(() => (plan ? validateProgram(plan).warnings : []), [plan]);
+  const suggestions = useMemo(() => progressionSuggestions(plan, s.sessions), [plan, s.sessions]);
   const day = plan?.days.find((d) => d.id === editDay) ?? null;
   const schedule = plan?.schedule ?? [];
   const todayKey = dayKey(new Date());
@@ -32,7 +36,13 @@ export default function TrainScreen({ go }: { go: Go }) {
   };
   const mutateDay = (dayId: string, fn: (d: ProgramDay) => ProgramDay) => {
     if (!plan) return;
-    void save({ ...plan, days: plan.days.map((d) => (d.id === dayId ? fn(d) : d)) });
+    const nextDays = plan.days.map((d) => (d.id === dayId ? fn(d) : d));
+    const nextWeeks = plan.weeks ? { ...plan.weeks, [activeWeek]: nextDays } : plan.weeks;
+    void save({ ...plan, days: nextWeeks ? nextWeeks[activeWeek] : nextDays, weeks: nextWeeks });
+  };
+  const switchWeek = (w: 'A' | 'B') => {
+    if (!plan || !plan.weeks) return;
+    void save({ ...plan, week: w, days: plan.weeks[w] });
   };
   const regenerate = async () => {
     if (!s.profile) return;
@@ -85,7 +95,16 @@ export default function TrainScreen({ go }: { go: Go }) {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl font-extrabold uppercase tracking-wide">{plan.name}</h2>
-                <p className="text-sm text-silver">{plan.days.length} training day(s) per week · Goal: {plan.goal.replace('-', ' ')}</p>
+                <p className="text-sm text-silver">{plan.days.length} training day(s) per week · Objective: {String(plan.objectiveId ?? plan.goal).replace(/-/g, ' ')}</p>
+                {plan.methodologyId && METHODOLOGY_BY_ID[plan.methodologyId] && <p className="text-xs text-steel">Methodology: {METHODOLOGY_BY_ID[plan.methodologyId].label} · {METHODOLOGY_BY_ID[plan.methodologyId].focus}</p>}
+                {plan.weeks && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-steel">Programme week:</span>
+                    <button type="button" onClick={() => switchWeek('A')} disabled={busy} className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${activeWeek === 'A' ? 'border-lime bg-lime/15 text-lime' : 'border-line bg-carbon text-silver'}`}>Week 1 · Programme A</button>
+                    <button type="button" onClick={() => switchWeek('B')} disabled={busy} className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${activeWeek === 'B' ? 'border-lime bg-lime/15 text-lime' : 'border-line bg-carbon text-silver'}`}>Week 2 · Programme B</button>
+                    <span className="text-[10px] text-steel">Switch each week. Week 2 changes accessories and angles but keeps the main lifts.</span>
+                  </div>
+                )}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {[0, 1, 2, 3, 4, 5, 6].map((wd) => {
                     const idx = schedule.indexOf(wd);
@@ -108,6 +127,16 @@ export default function TrainScreen({ go }: { go: Go }) {
             <p className="mt-3 text-[11px] leading-relaxed text-steel">Worked muscles count as effective sets: primary muscle 1.0 per completed set, secondary muscle 0.5, stabiliser 0.25. Skipped exercises add nothing to any muscle.</p>
           </Card>
 
+          {suggestions.length > 0 && (
+            <Card>
+              <SectionTitle>Next-session suggestions</SectionTitle>
+              <p className="mb-2 text-[11px] text-steel">Based only on your completed sets in the last 3 weeks. You choose the load; STRIVE never adds weight automatically.</p>
+              <ul className="space-y-1.5">{suggestions.map((sg) => (
+                <li key={sg.exerciseId} className="rounded-lg bg-carbon px-3 py-2 text-xs"><span className="font-semibold text-bone">{sg.name}:</span> <span className="text-silver">{sg.advice}</span></li>
+              ))}</ul>
+            </Card>
+          )}
+
           <div className="grid gap-4 md:grid-cols-2">
             {plan.days.map((d, di) => {
               const wd = schedule[di];
@@ -119,6 +148,13 @@ export default function TrainScreen({ go }: { go: Go }) {
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="font-display text-xl font-bold uppercase tracking-wide">{d.name}</h3>
+                        {(d.warmup?.length || d.cooldown?.length) ? (
+                          <details className="text-[11px] text-steel">
+                            <summary className="cursor-pointer font-semibold text-lime">Warm-up and cool-down</summary>
+                            {d.warmup?.length ? <div className="mt-1"><span className="font-semibold text-silver">Warm-up:</span> {d.warmup.join(' · ')}</div> : null}
+                            {d.cooldown?.length ? <div className="mt-1"><span className="font-semibold text-silver">Cool-down:</span> {d.cooldown.join(' · ')}</div> : null}
+                          </details>
+                        ) : null}
                         {isToday && <Badge tone="pro">Today</Badge>}
                         {doneToday && <Badge tone="good">Done</Badge>}
                       </div>

@@ -631,6 +631,14 @@ async function putProfile(request, env, user) {
     hostelMeals: !!merged.hostelMeals,
     gymPreference: String(merged.gymPreference ?? 'gym').slice(0, 20),
     onboarded: !!merged.onboarded,
+    objectiveId: merged.objectiveId ? String(merged.objectiveId).slice(0, 40) : undefined,
+    secondaryObjectiveIds: Array.isArray(merged.secondaryObjectiveIds) ? merged.secondaryObjectiveIds.slice(0, 6).map(String) : [],
+    methodologyId: merged.methodologyId ? String(merged.methodologyId).slice(0, 40) : undefined,
+    priorityMuscles: Array.isArray(merged.priorityMuscles) ? merged.priorityMuscles.slice(0, 12).map(String) : [],
+    dislikedExercises: Array.isArray(merged.dislikedExercises) ? merged.dislikedExercises.slice(0, 40).map(String) : [],
+    activityLevel: merged.activityLevel ? String(merged.activityLevel).slice(0, 20) : undefined,
+    livingArrangement: merged.livingArrangement ? String(merged.livingArrangement).slice(0, 20) : undefined,
+    allergies: Array.isArray(merged.allergies) ? merged.allergies.slice(0, 12).map(String) : [],
   };
   await env.DB.prepare('INSERT INTO profiles (user_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at').bind(user.id, JSON.stringify(clean), nowIso()).run();
   return json({ profile: clean });

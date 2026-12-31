@@ -6,7 +6,7 @@ import { dayKey } from '../lib/analytics';
 import {
   COOKING_OPTIONS, DIET_PREFERENCES, MEAL_CATEGORIES, RESTRICTIONS, customFoodToFoodItem, dailyHistory, dayTotals, defaultServingIndex,
   effectiveTargets, gramsForServing, mealKey, mealLabel, macroTargets, nutrientsForGrams, nutritionFeedback, recipeTotals, round1, round2,
-  servingOptions, weeklyAverage,
+  servingOptions, servingIndexForUnit, parseFoodText, weeklyAverage,
 } from '../lib/nutrition';
 import {
   addFoodFavorite, addNutrition, createCustomFood, createRecipe, createSavedMeal, deleteCustomFood, deleteNutrition, deleteRecipe,
@@ -372,6 +372,7 @@ function FoodPickerSheet({ date, meal, onClose, onAdded }: { date: string; meal:
   const [cart, setCart] = useState<LogDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const reqId = useRef(0);
+  const autoOpenedRef = useRef('');
 
   // Manual adjustment fields
   const [mName, setMName] = useState('Manual adjustment');
@@ -383,17 +384,31 @@ function FoodPickerSheet({ date, meal, onClose, onAdded }: { date: string; meal:
   const favKeys = useMemo(() => new Set(s.foodFavorites.map((f) => f.key)), [s.foodFavorites]);
   const myFoods = useMemo(() => s.customFoods.map(customFoodToFoodItem), [s.customFoods]);
 
-  // Search (debounced) when in search source
+  const parsedQuery = useMemo(() => parseFoodText(query), [query]);
+
+  // Search (debounced) when in search source. Natural-language input such as "2 eggs" is parsed first.
   useEffect(() => {
     if (view !== 'list' || source !== 'search') return;
     const id = ++reqId.current;
     setLoading(true); setErr(null);
+    const parsed = parseFoodText(query);
+    const term = parsed ? `${parsed.preparation && !parsed.name.includes(parsed.preparation) ? parsed.preparation + ' ' : ''}${parsed.name}`.trim() : query.trim();
+    if (!parsed) autoOpenedRef.current = '';
     const timer = window.setTimeout(() => {
-      searchFoods(query.trim(), { limit: 40, diet: s.profile?.dietPreference === 'veg' ? 'veg' : s.profile?.dietPreference })
-        .then((res) => { if (id !== reqId.current) return; setResults(res.foods); setTotal(res.total); setAttribution(res.attribution); })
+      searchFoods(term, { limit: 40, diet: s.profile?.dietPreference === 'veg' ? 'veg' : s.profile?.dietPreference })
+        .then((res) => {
+          if (id !== reqId.current) return;
+          setResults(res.foods); setTotal(res.total); setAttribution(res.attribution);
+          // Show the interpreted food and portion for confirmation before the user adds it.
+          if (parsed && res.foods.length > 0 && autoOpenedRef.current !== query.trim()) {
+            autoOpenedRef.current = query.trim();
+            const first = res.foods[0];
+            setFood(first); setServingIdx(Math.max(0, servingIndexForUnit(first, parsed.unit))); setQty(String(parsed.qty)); setView('detail');
+          }
+        })
         .catch((e) => { if (id !== reqId.current) return; setErr(e instanceof Error ? e.message : 'Search failed.'); setResults([]); })
         .finally(() => { if (id === reqId.current) setLoading(false); });
-    }, query.trim() ? 220 : 0);
+    }, term ? 220 : 0);
     return () => { window.clearTimeout(timer); };
   }, [view, source, query, s.profile?.dietPreference]);
 
@@ -403,10 +418,10 @@ function FoodPickerSheet({ date, meal, onClose, onAdded }: { date: string; meal:
     return out;
   }, [s.nutrition]);
 
-  const openFood = (f: FoodItem) => {
+  const openFood = (f: FoodItem, opts?: { qty?: string; unit?: string }) => {
     setFood(f);
-    setServingIdx(Math.max(0, defaultServingIndex(f)));
-    setQty('1');
+    setServingIdx(opts?.unit ? Math.max(0, servingIndexForUnit(f, opts.unit)) : Math.max(0, defaultServingIndex(f)));
+    setQty(opts?.qty ?? '1');
     setView('detail');
   };
   const openRecent = async (id: string) => {
@@ -488,7 +503,8 @@ function FoodPickerSheet({ date, meal, onClose, onAdded }: { date: string; meal:
           </div>
           {source === 'search' && (
             <>
-              <input autoFocus className={inputCls} placeholder="Search foods, e.g. paneer, oats, chicken" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search foods" />
+              <input autoFocus className={inputCls} placeholder="Search foods or type 2 eggs, 200g rice, 1 bowl dal" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search foods" />
+              {parsedQuery && <p className="text-[11px] text-lime">Interpreted: {parsedQuery.qty} × {parsedQuery.unit ?? 'serving'} · {parsedQuery.name}{parsedQuery.preparation ? ` (${parsedQuery.preparation})` : ''}. Check the food and serving below.</p>}
               {loading && <p className="text-[11px] text-steel">Searching…</p>}
               {err && <Notice tone="error">{err}</Notice>}
               {!loading && !err && (

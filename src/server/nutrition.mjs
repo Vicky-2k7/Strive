@@ -40,6 +40,7 @@ export function mapFoodItemRow(f) {
     servings: JSON.parse(f.servings || '[]'),
     per100: { kcal: f.kcal, proteinG: f.protein_g, carbsG: f.carbs_g, fatG: f.fat_g, fiberG: f.fiber_g, sugarG: f.sugar_g, satFatG: f.sat_fat_g, sodiumMg: f.sodium_mg },
     pricePer100g: f.price_per_100g, tags: JSON.parse(f.tags || '[]'), source: f.source,
+    aliases: f.aliases ? JSON.parse(f.aliases) : undefined,
   };
 }
 export function mapCustomFoodRow(f) {
@@ -149,6 +150,20 @@ function levenshtein(a, b) {
   }
   return prev[b.length];
 }
+function normalizeQuery(q) {
+  // Accept natural-language starts such as "2 eggs" or "200g rice" when called directly.
+  let s = q.trim().toLowerCase();
+  const m = /^(\d+(?:\.\d+)?)\s*(kg|g|gm|grams?|ml|l|pieces?|pcs|eggs?|scoops?|bowls?|cups?|glasses?|slices?)?\s+([a-z].*)$/.exec(s);
+  if (m) s = m[3];
+  return s.replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+const EGG_RANK = [
+  [/^egg, whole, raw, fresh/i, 230], [/^boiled egg \(whole|^egg, whole, cooked, hard-boiled/i, 220],
+  [/^egg, white, raw, fresh|^boiled egg white|^egg white/i, 210], [/^egg, yolk/i, 200], [/^egg, whole, cooked, fried/i, 190],
+  [/scrambled/i, 180], [/omelet|omelette/i, 170], [/egg curry|^egg, whole, cooked/i, 160],
+];
+const COMMON_RE = /^(egg, whole, (raw, fresh|cooked, hard-boiled|cooked, poached|cooked, fried))|^boiled egg|^banana|^apple|^orange|^milk, whole|^bread, (whole-wheat|white)|^chicken,? breast|^chicken, broilers? or fryers, breast|^rice, white.*cooked|^oats$|^yogurt, plain|^cheese, paneer|^paneer|^idli|^dosa|^roti|^chapati|^potato|^tomato|^onion|^lentils.*cooked|^beans, kidney.*cooked|^almonds$|^peanuts.*roasted|^whey|^protein powder/i;
+const BOILED_EGG = /^egg, whole, cooked, hard-boiled|boiled egg/i;
 function foodScore(food, q, tokens) {
   const name = food.name.toLowerCase();
   const brand = (food.brand ?? '').toLowerCase();
@@ -170,13 +185,29 @@ function foodScore(food, q, tokens) {
       else { score -= 40; break; }
     }
   }
+  // Ordinary food first, specialist dried/dehydrated/powdered entries last unless asked for.
+  const asksDried = /dried|dehydrated|powder|flour/.test(q);
+  if (!asksDried && /\b(dried|dehydrated|powder|powdered)\b/.test(name)) score -= 65;
+  if (/infant|baby food|formula/.test(name)) score -= 50;
+  if (COMMON_RE.test(name)) score += 22;
+  const prep = ['boiled', 'fried', 'scrambled', 'poached', 'grilled', 'roasted', 'baked', 'steamed', 'raw', 'curry'].find((w) => q.includes(w));
+  if (prep) { if (name.includes(prep) || (prep === 'boiled' && BOILED_EGG.test(name))) score += 60; }
+  // Explicit everyday order for an "egg" search.
+  if (/^(egg|eggs)$/.test(q)) {
+    const hit = EGG_RANK.find(([re]) => re.test(name));
+    score += hit ? hit[1] : /^egg[, (]/.test(name) ? 60 : /^eggplant/.test(name) ? -120 : -20;
+    if (/\b(dried|dehydrated|powder)\b/.test(name)) score -= 120;
+  }
+  if (/chapati|roti/.test(q) && /chapati|roti/.test(name)) score += 90;
+  if (/curd|dahi/.test(q) && /curd|yogurt|yoghurt/.test(name)) score += 60;
+  if (/paneer/.test(q) && /^paneer/.test(name)) score += 40;
   if ((food.source ?? '').includes('SR Legacy')) score += 4;
   if ((food.source ?? '').includes('Survey')) score += 2;
   score -= Math.min(12, food.name.length / 12);
   return score;
 }
 export async function searchFoodDb(request, env, _user, _p, _req, url) {
-  const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 60);
+  const q = normalizeQuery(String(url.searchParams.get('q') ?? '').trim().toLowerCase());
   const category = String(url.searchParams.get('category') ?? '').trim().toLowerCase();
   const diet = String(url.searchParams.get('diet') ?? '').trim().toLowerCase();
   const limit = Math.max(1, Math.min(50, Math.round(Number(url.searchParams.get('limit')) || 20)));
